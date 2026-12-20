@@ -72,8 +72,11 @@ loading. Both `public/pyodide/` and `public/wheels/` are build artifacts and
 git-ignored.
 
 The pinned library version in CI is `LIBRARY_REF` in
-`.github/workflows/ci.yml` and `.github/workflows/deploy.yml` (`v0.0.4`).
-Bump both when a newer library tag is pushed.
+`.github/workflows/ci.yml` and `.github/workflows/deploy.yml`. It is currently
+the full commit SHA of library `v0.0.4`
+(`f71adc4558e1cb7c5088a06fe4818a7c88ab10c2`), which works even if tags have not
+been pushed yet; you can switch it to a tag name once the tag exists. Bump it
+when a newer library commit/tag is pushed.
 
 ## Architecture
 
@@ -153,7 +156,7 @@ The deploy workflow expects a public repository named
 `B1azA/myog-patterns-editor` and checks out the library at the pinned tag:
 
 1. Push `myog-patterns` including the tags `v0.0.3` and `v0.0.4` (the editor
-   needs `v0.0.4`).
+   pins the `v0.0.4` commit SHA, but tags keep releases traceable).
 2. Create an empty GitHub repository `B1azA/myog-patterns-editor` and push this
    repository's `main` and tag.
 3. In the repository settings open **Pages** and choose **Source: GitHub
