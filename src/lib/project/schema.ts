@@ -1,0 +1,535 @@
+import { z } from "zod";
+import {
+  PROJECT_FORMAT,
+  PROJECT_VERSION,
+  type Project,
+  type RollState,
+  type SheetSettings,
+  type Unit,
+} from "./types";
+import { mmToUnitExpression } from "../units";
+
+const finiteNumber = z.number().refine(Number.isFinite, { message: "Must be a finite number" });
+const nonNegativeNumber = finiteNumber.min(0, "Must be non-negative");
+const colorString = z.string().min(1, "Color must not be empty");
+
+const unitSchema = z.enum(["mm", "cm", "in"]);
+const axisSchema = z.enum(["x", "y"]);
+const joinStyleSchema = z.enum(["miter", "bevel", "round"]);
+const connectionTypeSchema = z.enum(["line", "parabola", "catenary", "tangent_arc", "biarc", "close"]);
+const anchorSchema = z.enum(["start", "middle", "end"]);
+
+const variableSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string(),
+    expression: z.string(),
+  })
+  .strict();
+
+const pointSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string(),
+    x: z.string(),
+    y: z.string(),
+  })
+  .strict();
+
+const notchSchema = z
+  .object({
+    id: z.string().min(1),
+    mode: z.enum(["at", "distance"]),
+    value: z.string(),
+    label: z.string(),
+  })
+  .strict();
+
+const connectionSchema = z
+  .object({
+    id: z.string().min(1),
+    type: connectionTypeSchema,
+    toPointId: z.string().nullable(),
+    allowance: z.string(),
+    cornerRadius: z.string(),
+    cornerAllowance: z.string(),
+    sag: z.string(),
+    split: z.string(),
+    notches: z.array(notchSchema),
+    fold: z.boolean(),
+    label: z.string(),
+  })
+  .strict();
+
+const holePointSchema = z
+  .object({
+    id: z.string().min(1),
+    x: z.string(),
+    y: z.string(),
+  })
+  .strict();
+
+const holeSchema = z
+  .object({
+    id: z.string().min(1),
+    kind: z.enum(["polygon", "piece"]),
+    points: z.array(holePointSchema),
+    pieceId: z.string().nullable(),
+    allowance: z.string(),
+    label: z.string(),
+    joinStyle: z.union([joinStyleSchema, z.literal("")]),
+    miterLimit: z.string(),
+  })
+  .strict();
+
+const addNotchSchema = z
+  .object({
+    id: z.string().min(1),
+    type: z.literal("add_notch"),
+    edge: z.number().int().min(0),
+    mode: z.enum(["at", "distance"]),
+    value: z.string(),
+    label: z.string(),
+  })
+  .strict();
+
+const addDartSchema = z
+  .object({
+    id: z.string().min(1),
+    type: z.literal("add_dart"),
+    edge: z.number().int().min(0),
+    mode: z.enum(["at", "distance"]),
+    value: z.string(),
+    width: z.string(),
+    apexMode: z.enum(["depth", "apex"]),
+    depth: z.string(),
+    apexX: z.string(),
+    apexY: z.string(),
+    label: z.string(),
+  })
+  .strict();
+
+const mirrorJoinSchema = z
+  .object({
+    id: z.string().min(1),
+    type: z.literal("mirror_join"),
+    axis: axisSchema,
+    at: z.string(),
+  })
+  .strict();
+
+const mirrorSchema = z
+  .object({
+    id: z.string().min(1),
+    type: z.literal("mirror"),
+    axis: axisSchema,
+    at: z.string(),
+  })
+  .strict();
+
+const rotateSchema = z
+  .object({
+    id: z.string().min(1),
+    type: z.literal("rotate"),
+    angle: z.string(),
+    originX: z.string(),
+    originY: z.string(),
+  })
+  .strict();
+
+const translateSchema = z
+  .object({
+    id: z.string().min(1),
+    type: z.literal("translate"),
+    dx: z.string(),
+    dy: z.string(),
+  })
+  .strict();
+
+const renameSchema = z
+  .object({
+    id: z.string().min(1),
+    type: z.literal("rename"),
+    name: z.string(),
+    label: z.string(),
+  })
+  .strict();
+
+const operationSchema = z.discriminatedUnion("type", [
+  addNotchSchema,
+  addDartSchema,
+  mirrorJoinSchema,
+  mirrorSchema,
+  rotateSchema,
+  translateSchema,
+  renameSchema,
+]);
+
+const annotationSchema = z
+  .object({
+    id: z.string().min(1),
+    text: z.string(),
+    x: z.string(),
+    y: z.string(),
+    size: z.string(),
+    rotation: z.string(),
+    anchor: anchorSchema,
+    color: colorString,
+  })
+  .strict();
+
+const pieceSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1, "Piece name is required"),
+    label: z.string(),
+    localVariables: z.array(variableSchema),
+    points: z.array(pointSchema),
+    start: z
+      .object({
+        pointId: z.string().nullable(),
+        cornerRadius: z.string(),
+        cornerAllowance: z.string(),
+      })
+      .strict(),
+    connections: z.array(connectionSchema),
+    holes: z.array(holeSchema),
+    operations: z.array(operationSchema),
+    annotations: z.array(annotationSchema),
+    settings: z
+      .object({
+        joinStyle: joinStyleSchema,
+        miterLimit: z.string(),
+        tolerance: z.string(),
+        offsetSide: z.enum(["left", "right"]),
+      })
+      .strict(),
+    metadata: z
+      .object({
+        qty: z.string(),
+        quantity: z.number().int().min(1, "Quantity must be a positive integer"),
+        onFold: z.boolean(),
+        material: z.string(),
+        note: z.string(),
+        grainline: z.union([z.enum(["vertical", "horizontal"]), z.literal("")]),
+      })
+      .strict(),
+  })
+  .strict();
+
+const sheetSettingsSchema = z
+  .object({
+    margin: nonNegativeNumber,
+    gap: nonNegativeNumber,
+    showPoints: z.boolean(),
+    showNotches: z.boolean(),
+    notchColor: colorString,
+    notchOverhang: nonNegativeNumber,
+    showEdgeLabels: z.boolean(),
+    edgeLabelColor: colorString,
+    showLengthTable: z.boolean(),
+    showDarts: z.boolean(),
+    dartColor: colorString,
+    calibrationSquare: z.boolean(),
+    stitchColor: colorString,
+    cutColor: colorString,
+    foldColor: colorString,
+  })
+  .strict();
+
+const sheetInstanceSchema = z
+  .object({
+    id: z.string().min(1),
+    pieceId: z.string().min(1),
+    x: nonNegativeNumber,
+    y: nonNegativeNumber,
+    rotation: finiteNumber,
+    mirror: z.boolean(),
+  })
+  .strict();
+
+const sheetSchema = z
+  .object({
+    title: z.string(),
+    settings: sheetSettingsSchema,
+    print: z
+      .object({
+        page: z.string().min(1),
+        orientation: z.enum(["portrait", "landscape"]),
+        overlap: nonNegativeNumber,
+        printableMargin: nonNegativeNumber,
+      })
+      .strict(),
+    instances: z.array(sheetInstanceSchema),
+  })
+  .strict();
+
+const rollPlacementSchema = z
+  .object({
+    id: z.string().min(1),
+    pieceId: z.string().min(1),
+    x: nonNegativeNumber,
+    y: nonNegativeNumber,
+    rotation: finiteNumber,
+    mirror: z.boolean(),
+  })
+  .strict();
+
+const rollSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string(),
+    width: z.number().refine((value) => Number.isFinite(value) && value > 0, {
+      message: "Roll width must be a positive number",
+    }),
+    spacing: nonNegativeNumber,
+    allowRotation: z.boolean(),
+    lockGrainline: z.boolean(),
+    includePieceIds: z.array(z.string().min(1)).nullable(),
+    placements: z.array(rollPlacementSchema),
+  })
+  .strict();
+
+const seamSchema = z
+  .object({
+    id: z.string().min(1),
+    aPieceId: z.string().min(1),
+    aEdge: z.number().int().min(0),
+    bPieceId: z.string().min(1),
+    bEdge: z.number().int().min(0),
+    tolerance: z.string(),
+    fraction: z.string(),
+  })
+  .strict();
+
+export const projectSchema = z
+  .object({
+    format: z.literal(PROJECT_FORMAT),
+    version: z.literal(PROJECT_VERSION),
+    name: z.string(),
+    unit: unitSchema,
+    displayUnit: unitSchema,
+    variables: z.array(variableSchema),
+    pieces: z.array(pieceSchema),
+    sheet: sheetSchema,
+    rolls: z.array(rollSchema),
+    seams: z.array(seamSchema),
+  })
+  .strict();
+
+function uniqueCheck<T>(items: T[], key: (item: T) => string) {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const item of items) {
+    const value = key(item);
+    if (seen.has(value)) duplicates.add(value);
+    seen.add(value);
+  }
+  return [...duplicates];
+}
+
+const VARIABLE_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function validateVariableNames(vars: { name: string }[], base: string, errors: string[]): void {
+  for (const [index, variable] of vars.entries()) {
+    if (!VARIABLE_RE.test(variable.name)) {
+      errors.push(`${base}[${index}].name: "${variable.name}" is not a valid variable name`);
+    }
+  }
+  for (const name of uniqueCheck(vars, (variable) => variable.name)) {
+    errors.push(`${base}: duplicate variable name "${name}"`);
+  }
+}
+
+export function crossReferenceErrors(project: Project): string[] {
+  const errors: string[] = [];
+  validateVariableNames(project.variables, "variables", errors);
+  const pieceIds = new Set(project.pieces.map((piece) => piece.id));
+  for (const piece of project.pieces) {
+    const base = `pieces.${piece.name || piece.id}`;
+    validateVariableNames(piece.localVariables, `${base}.localVariables`, errors);
+    for (const [index, point] of piece.points.entries()) {
+      if (!point.name.trim()) errors.push(`${base}.points[${index}].name: Point name must not be empty`);
+    }
+    for (const name of uniqueCheck(piece.points, (point) => point.name)) {
+      errors.push(`${base}.points: duplicate point name "${name}"`);
+    }
+    const pointIds = new Set(piece.points.map((point) => point.id));
+    if (piece.start.pointId !== null && !pointIds.has(piece.start.pointId)) {
+      errors.push(`${base}.start.pointId: references missing point "${piece.start.pointId}"`);
+    }
+    for (const connection of piece.connections) {
+      if (connection.toPointId !== null && !pointIds.has(connection.toPointId)) {
+        errors.push(`${base}.connections.${connection.id}.toPointId: references missing point "${connection.toPointId}"`);
+      }
+    }
+    for (const hole of piece.holes) {
+      if (hole.kind === "piece") {
+        if (hole.pieceId !== null && !pieceIds.has(hole.pieceId)) {
+          errors.push(`${base}.holes.${hole.id}.pieceId: references missing piece "${hole.pieceId}"`);
+        }
+      }
+    }
+  }
+  for (const [index, instance] of project.sheet.instances.entries()) {
+    if (!pieceIds.has(instance.pieceId)) {
+      errors.push(`sheet.instances[${index}].pieceId: references missing piece "${instance.pieceId}"`);
+    }
+  }
+  for (const [rollIndex, roll] of project.rolls.entries()) {
+    if (roll.includePieceIds !== null) {
+      for (const pieceId of roll.includePieceIds) {
+        if (!pieceIds.has(pieceId)) {
+          errors.push(`rolls[${rollIndex}].includePieceIds: references missing piece "${pieceId}"`);
+        }
+      }
+    }
+    for (const [index, placement] of roll.placements.entries()) {
+      if (!pieceIds.has(placement.pieceId)) {
+        errors.push(`rolls[${rollIndex}].placements[${index}].pieceId: references missing piece "${placement.pieceId}"`);
+      }
+    }
+  }
+  for (const [index, seam] of project.seams.entries()) {
+    if (!pieceIds.has(seam.aPieceId)) {
+      errors.push(`seams[${index}].aPieceId: references missing piece "${seam.aPieceId}"`);
+    }
+    if (!pieceIds.has(seam.bPieceId)) {
+      errors.push(`seams[${index}].bPieceId: references missing piece "${seam.bPieceId}"`);
+    }
+  }
+  return errors;
+}
+
+export type ValidationResult =
+  | { ok: true; project: Project }
+  | { ok: false; errors: string[] };
+
+export function validateProject(raw: unknown): ValidationResult {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, errors: ["Project file must contain a JSON object."] };
+  }
+  const record = raw as Record<string, unknown>;
+  if (record.format !== PROJECT_FORMAT) {
+    return {
+      ok: false,
+      errors: [`Unsupported project format ${JSON.stringify(record.format)}; expected "${PROJECT_FORMAT}".`],
+    };
+  }
+  if (record.version !== PROJECT_VERSION) {
+    return {
+      ok: false,
+      errors: [
+        `Unsupported project version ${JSON.stringify(record.version)}; this editor supports version ${PROJECT_VERSION}.`,
+      ],
+    };
+  }
+  const parsed = projectSchema.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      errors: parsed.error.issues.map((issue) => {
+        const path = issue.path.length ? issue.path.join(".") : "project";
+        return `${path}: ${issue.message}`;
+      }),
+    };
+  }
+  const project = parsed.data as Project;
+  const refErrors = crossReferenceErrors(project);
+  if (refErrors.length) return { ok: false, errors: refErrors };
+  return { ok: true, project };
+}
+
+export function newId(prefix: string): string {
+  const random = globalThis.crypto?.randomUUID?.().slice(0, 8) ?? Math.random().toString(36).slice(2, 10);
+  return `${prefix}_${random}`;
+}
+
+export function defaultSheetSettings(unit: Unit): SheetSettings {
+  return {
+    margin: Number(mmToUnitExpression(15, unit)),
+    gap: Number(mmToUnitExpression(20, unit)),
+    showPoints: false,
+    showNotches: true,
+    notchColor: "#1565c0",
+    notchOverhang: Number(mmToUnitExpression(2, unit)),
+    showEdgeLabels: false,
+    edgeLabelColor: "#0d47a1",
+    showLengthTable: false,
+    showDarts: true,
+    dartColor: "#6a1b9a",
+    calibrationSquare: true,
+    stitchColor: "#d32f2f",
+    cutColor: "#000000",
+    foldColor: "#1565c0",
+  };
+}
+
+export function createRoll(unit: Unit, index = 1): RollState {
+  return {
+    id: newId("roll"),
+    name: index === 1 ? "Main roll" : `Roll ${index}`,
+    width: Number(mmToUnitExpression(1500, unit)),
+    spacing: 0,
+    allowRotation: true,
+    lockGrainline: true,
+    includePieceIds: null,
+    placements: [],
+  };
+}
+
+export function createPiece(unit: Unit, name?: string): Project["pieces"][number] {
+  void unit;
+  const id = newId("piece");
+  return {
+    id,
+    name: name ?? `piece_${Math.floor(Math.random() * 9000 + 1000)}`,
+    label: "New piece",
+    localVariables: [],
+    points: [],
+    start: { pointId: null, cornerRadius: "", cornerAllowance: "" },
+    connections: [],
+    holes: [],
+    operations: [],
+    annotations: [],
+    settings: {
+      joinStyle: "miter",
+      miterLimit: "4",
+      tolerance: "0.02",
+      offsetSide: "left",
+    },
+    metadata: {
+      qty: "",
+      quantity: 1,
+      onFold: false,
+      material: "",
+      note: "",
+      grainline: "",
+    },
+  };
+}
+
+export function createDefaultProject(unit: Unit = "cm"): Project {
+  return {
+    format: PROJECT_FORMAT,
+    version: PROJECT_VERSION,
+    name: "Untitled project",
+    unit,
+    displayUnit: unit,
+    variables: [],
+    pieces: [createPiece(unit, "piece_1")],
+    sheet: {
+      title: "Pattern sheet",
+      settings: defaultSheetSettings(unit),
+      print: {
+        page: "A4",
+        orientation: "portrait",
+        overlap: Number(mmToUnitExpression(5, unit)),
+        printableMargin: Number(mmToUnitExpression(10, unit)),
+      },
+      instances: [],
+    },
+    rolls: [createRoll(unit, 1)],
+    seams: [],
+  };
+}

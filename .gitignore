@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.cache/
+public/pyodide/
+public/wheels/
+test-results/
+playwright-report/
+coverage/
+.DS_Store
+*.local

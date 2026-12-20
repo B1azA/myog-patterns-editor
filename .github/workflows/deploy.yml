@@ -1,0 +1,77 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  LIBRARY_REPOSITORY: B1azA/myog-patterns
+  LIBRARY_REF: v0.0.4
+  LIBRARY_DIR: ${{ github.workspace }}/library
+  BASE_PATH: /myog-patterns-editor/
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out editor
+        uses: actions/checkout@v4
+
+      - name: Check out pinned library
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.LIBRARY_REPOSITORY }}
+          ref: ${{ env.LIBRARY_REF }}
+          path: library
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type and Svelte checks
+        run: npm run check
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build static site (wheel, Pyodide assets, frontend)
+        run: npm run build
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

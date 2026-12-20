@@ -1,0 +1,358 @@
+import fs from "node:fs";
+import { expect, test, type Download, type Locator, type Page } from "@playwright/test";
+
+async function openApp(page: Page): Promise<void> {
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });
+  await expect(page.locator(".engine-pill")).toHaveText(/^myog-patterns \d+\.\d+\.\d+$/);
+}
+
+function section(page: Page, name: string): Locator {
+  return page.locator("details.section").filter({ has: page.locator("summary", { hasText: name }) });
+}
+
+async function openSection(page: Page, name: string): Promise<Locator> {
+  const details = section(page, name);
+  const isOpen = await details.evaluate((element) => element.hasAttribute("open"));
+  if (!isOpen) await details.locator("summary").click();
+  return details;
+}
+
+function pieceBadge(page: Page): Locator {
+  return page.locator(".panel-head").filter({ hasText: "Piece inspector" }).locator(".badge");
+}
+
+/** Build a closed four-point rectangle through the actual canvas and inspector UI. */
+async function buildRectanglePiece(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "+ Add point" }).click();
+  const overlay = page.locator("svg.overlay").first();
+  const box = await overlay.boundingBox();
+  if (!box) throw new Error("Overlay canvas is not visible");
+  const click = async (fx: number, fy: number) => {
+    await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+  };
+  await click(0.28, 0.35);
+  await click(0.62, 0.35);
+  await click(0.62, 0.62);
+  await click(0.28, 0.62);
+  await page.getByRole("button", { name: /Adding points/ }).click();
+  await page.waitForTimeout(250);
+
+  const points = section(page, "Points");
+  await page.locator("#start-point").selectOption({ label: "A" });
+  for (const index of [1, 2, 3]) {
+    await page.getByLabel("Connection type").selectOption("line");
+    await page.getByRole("button", { name: "Add connection" }).click();
+    await points.getByRole("button", { name: "Use as target" }).nth(index).click();
+  }
+  await page.getByLabel("Connection type").selectOption("close");
+  await page.getByRole("button", { name: "Add connection" }).click();
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+}
+
+async function readDownload(download: Download): Promise<string> {
+  const path = await download.path();
+  if (!path) throw new Error("Download has no path");
+  return fs.readFileSync(path, "utf8");
+}
+
+test("piece editor: variables, invalid-state resilience, annotations, holes, operations, duplicate and seams", async ({
+  page,
+}) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  await expect(page.locator(".svg-preview-layer svg text.edge-label")).toHaveCount(4);
+
+  // Global variable drives a point coordinate.
+  const leftPanel = page.locator("aside.panel").first();
+  await leftPanel.getByRole("button", { name: "+ Variable" }).click();
+  await leftPanel.locator('input[placeholder="name"]').fill("W");
+  await leftPanel.locator('input[placeholder="expression"]').fill("8");
+  const points = section(page, "Points");
+  await points.locator('input[aria-label="Point x expression"]').nth(1).fill("W");
+  await page.waitForTimeout(500);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+
+  // Invalid expression keeps the last valid preview and reports the field path.
+  const xInputs = points.locator('input[aria-label="Point x expression"]');
+  await xInputs.nth(2).fill("W +");
+  await expect(pieceBadge(page)).toHaveText("invalid");
+  await expect(page.locator(".error-box")).toContainText("points[2].x");
+  await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
+  await xInputs.nth(2).fill("W + 2");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+
+  // Free annotation is rendered in the live SVG preview.
+  const annotations = await openSection(page, "Free annotations");
+  await annotations.getByRole("button", { name: "+ Annotation" }).click();
+  await annotations.locator('input[placeholder="text"]').fill("Cut lining here");
+  await expect.poll(async () => (await page.locator(".svg-preview-layer").innerHTML()).includes("Cut lining here")).toBe(true);
+
+  // Post-build operation.
+  const operations = await openSection(page, "Post-build operations");
+  await operations.getByRole("button", { name: "+ Add operation" }).click();
+  await page.waitForTimeout(600);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+  await expect(operations.locator(".card")).toHaveCount(1);
+
+  // Polygon hole at the piece centre keeps the piece valid.
+  const holes = await openSection(page, "Holes");
+  await holes.getByRole("button", { name: "+ Polygon hole" }).click();
+  await page.waitForTimeout(650);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+  await expect(holes.locator(".card")).toHaveCount(1);
+
+  // Duplicate definition and seam matching between the two identical pieces.
+  await page.getByRole("button", { name: "Duplicate", exact: true }).first().click();
+  await expect(leftPanel.locator(".piece-item")).toHaveCount(2);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  const seams = await openSection(page, "Seam matching");
+  await seams.getByRole("button", { name: "+ Seam check" }).click();
+  await expect(seams.locator(".badge.ok")).toHaveText("matched");
+  await seams.getByRole("button", { name: "Add matching notches at this fraction" }).click();
+  await page.waitForTimeout(500);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+});
+
+test("project files: save, new, load, validation errors and autosave restore", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  await page.locator("#piece-label").fill("Saved panel");
+  const displaySelect = page.locator(".topbar label").filter({ hasText: "Display / export" }).locator("select");
+  await displaySelect.selectOption("mm");
+  const annotations = await openSection(page, "Free annotations");
+  await annotations.getByRole("button", { name: "+ Annotation" }).click();
+  await annotations.locator('input[placeholder="text"]').fill("Saved note");
+  await page.waitForTimeout(650);
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Save", exact: true }).click(),
+  ]);
+  const savedPath = await download.path();
+  if (!savedPath) throw new Error("Missing saved project path");
+  expect(download.suggestedFilename()).toMatch(/\.myogproj$/);
+  const saved = JSON.parse(fs.readFileSync(savedPath, "utf8"));
+  expect(saved.format).toBe("myog-patterns-editor");
+  expect(saved.version).toBe(1);
+  expect(saved.unit).toBe("cm");
+  expect(saved.displayUnit).toBe("mm");
+  expect(saved.pieces).toHaveLength(1);
+  expect(saved.pieces[0].label).toBe("Saved panel");
+  expect(saved.pieces[0].connections).toHaveLength(4);
+  expect(saved.pieces[0].annotations[0].text).toBe("Saved note");
+  expect(saved.sheet.settings.margin).toBe(1.5);
+
+  // New project.
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("button", { name: "centimetres (cm)" }).click();
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page.locator("aside.panel").first().locator(".piece-item")).toHaveCount(1);
+  await expect(page.locator("#piece-label")).toHaveValue("New piece");
+
+  // Load saved file.
+  await page.locator('input[type="file"]').setInputFiles(savedPath);
+  await expect(page.locator("#piece-label")).toHaveValue("Saved panel");
+  await expect(displaySelect).toHaveValue("mm");
+  await expect(page.locator(".svg-preview-layer svg text.edge-label")).toHaveCount(4);
+  await expect(pieceBadge(page)).toHaveText("valid");
+
+  // Unsupported version is rejected clearly and leaves current work untouched.
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "future.myogproj",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ format: "myog-patterns-editor", version: 99 })),
+  });
+  await expect(page.locator(".modal")).toContainText("Unsupported project version 99");
+  await page.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
+  await expect(page.locator("#piece-label")).toHaveValue("Saved panel");
+
+  // Missing references are rejected with a path.
+  const badProject = JSON.parse(fs.readFileSync(savedPath, "utf8"));
+  badProject.sheet.instances = [{ id: "s", pieceId: "missing", x: 0, y: 0, rotation: 0, mirror: false }];
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "broken.myogproj",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(badProject)),
+  });
+  await expect(page.locator(".modal")).toContainText('references missing piece "missing"');
+  await page.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
+  await expect(page.locator("#piece-label")).toHaveValue("Saved panel");
+
+  // Autosave survives a reload.
+  await page.waitForTimeout(800);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });
+  await expect(page.locator("#piece-label")).toHaveValue("Saved panel");
+  await expect(page.locator(".svg-preview-layer svg text.edge-label")).toHaveCount(4);
+});
+
+test("sheet: manual placement, overlap warning, rotation, exports and tiled print", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+
+  await page.getByRole("button", { name: /^Sheet/ }).click();
+  await expect(page.locator(".stage-empty")).toContainText("The sheet is empty");
+  await page.getByRole("button", { name: "+ First piece" }).click();
+  await page.getByRole("button", { name: "+ First piece" }).click();
+  await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
+  await expect(page.locator(".svg-preview-layer svg .cut")).not.toHaveCount(0);
+
+  const leftPanel = page.locator("aside.panel").first();
+  await expect(leftPanel.locator(".card")).toHaveCount(2);
+  const xInput = page.locator('input[id^="inst-x-"]');
+  const yInput = page.locator('input[id^="inst-y-"]');
+  await xInput.fill("0");
+  await yInput.fill("0");
+  await expect(page.locator(".warning-box")).toContainText("Bounding boxes overlap");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+
+  // Typed coordinates and numeric rotation move the selected instance.
+  await xInput.fill("2");
+  await yInput.fill("1");
+  await page.locator('input[id^="inst-r-"]').fill("45");
+  await page.waitForTimeout(500);
+  await expect(page.locator('input[id^="inst-r-"]')).toHaveValue("45");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+
+  // Rotation handle snaps to 15° increments.
+  await leftPanel.locator(".card").first().locator("button.piece-item").click();
+  const handle = page.locator('svg.overlay circle[style*="cursor:grab"]');
+  await expect(handle).toHaveCount(1);
+  const handleBox = await handle.boundingBox();
+  if (!handleBox) throw new Error("Rotation handle missing");
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2 + 120, handleBox.y + handleBox.height / 2 + 30, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  const snapped = Number(await page.locator('input[id^="inst-r-"]').inputValue());
+  expect(snapped).toBeGreaterThan(0);
+  expect(snapped % 15).toBe(0);
+
+  // Display unit switch converts final stats and exported labels.
+  const displaySelect = page.locator(".topbar label").filter({ hasText: "Display / export" }).locator("select");
+  await displaySelect.selectOption("mm");
+  await expect(page.locator(".kv").first()).toContainText("mm");
+
+  const [svgDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "SVG sheet" }).click(),
+  ]);
+  const svgText = await readDownload(svgDownload);
+  expect(svgText.startsWith("<svg")).toBe(true);
+  expect(svgText).toContain('class="cut"');
+  expect(svgText).toContain('class="stitch"');
+  expect(svgText).toContain("50 x 50 mm");
+
+  const [dxfDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "DXF", exact: true }).click(),
+  ]);
+  const dxfText = await readDownload(dxfDownload);
+  expect(dxfText).toContain("$INSUNITS");
+  expect(dxfText).toContain("EOF");
+
+  // Tiled print pages open in a body-level portal with print CSS.
+  const printDetails = await openSection(page, "Print & tiled pages");
+  await printDetails.getByRole("button", { name: /Print tiled pages/ }).click();
+  await expect(page.locator(".modal")).toContainText("Tiled print pages");
+  await expect(page.locator(".print-page").first()).toBeVisible();
+  const firstPageHtml = await page.locator(".print-page").first().innerHTML();
+  expect(firstPageHtml).toContain("Print at 100%");
+  expect(await page.locator(".print-page").count()).toBeGreaterThanOrEqual(1);
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".app-shell")).toBeHidden();
+  await expect(page.locator(".print-page").first()).toBeVisible();
+  await page.emulateMedia({ media: "screen" });
+  await page.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(".modal")).toHaveCount(0);
+});
+
+test("fabric rolls: auto layout with quantity, manual edits, warnings, errors and exports", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  await page.locator("#piece-label").fill("Front panel");
+  await page.locator("#piece-quantity").fill("2");
+  await page.waitForTimeout(400);
+
+  await page.getByRole("button", { name: /^Fabric rolls/ }).click();
+  await expect(page.locator(".stage-empty")).toContainText("This roll is empty");
+  await page.getByRole("button", { name: "Auto layout" }).click();
+  const placements = section(page, "Placements");
+  await expect(placements.locator(".card")).toHaveCount(2);
+  await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
+  await expect(page.locator(".error-box")).toHaveCount(0);
+  const stats = page.locator("aside.panel").last().locator("dl.kv").first();
+  await expect(stats).toContainText("Placements");
+  await expect(stats).toContainText("2");
+
+  // Drag the first placement along the roll.
+  await placements.locator(".card").first().locator("button.piece-item").click();
+  const firstRect = page.locator('svg.overlay rect[style*="cursor:move"]').first();
+  const rectBox = await firstRect.boundingBox();
+  if (!rectBox) throw new Error("Placement rectangle missing");
+  const yField = placements.locator(".card").first().locator('input[type="number"]').nth(1);
+  const yBefore = Number(await yField.inputValue());
+  await page.mouse.move(rectBox.x + rectBox.width / 2, rectBox.y + rectBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rectBox.x + rectBox.width / 2, rectBox.y + rectBox.height / 2 + 45, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(500);
+  const yAfter = Number(await yField.inputValue());
+  expect(yAfter).toBeGreaterThan(yBefore);
+
+  // Rotation presets and arbitrary angle.
+  await placements.locator(".card").first().getByRole("button", { name: "90°" }).click();
+  await expect(placements.locator(".card").first().locator('input[type="number"]').nth(2)).toHaveValue("90");
+  await placements.locator(".card").first().locator('input[type="number"]').nth(2).fill("30");
+  await page.waitForTimeout(500);
+  await expect(placements.locator(".card").first().locator('input[type="number"]').nth(2)).toHaveValue("30");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+
+  // Overlap warning is non-blocking (put both placements on top of each other).
+  await placements.locator(".card").first().locator("button.piece-item").click();
+  await placements.locator(".card").first().locator('input[type="number"]').nth(0).fill("0");
+  await placements.locator(".card").first().locator('input[type="number"]').nth(1).fill("0");
+  const secondCard = placements.locator(".card").nth(1);
+  await secondCard.locator("button.piece-item").click();
+  await secondCard.locator('input[type="number"]').nth(0).fill("0");
+  await secondCard.locator('input[type="number"]').nth(1).fill("0");
+  await expect(page.locator(".warning-box")).toContainText("Bounding boxes overlap");
+
+  // Export roll SVG.
+  const [rollDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download SVG" }).click(),
+  ]);
+  expect(rollDownload.suggestedFilename()).toMatch(/_main_roll\.svg$/);
+  const rollSvg = await readDownload(rollDownload);
+  expect(rollSvg.startsWith("<svg")).toBe(true);
+  expect(rollSvg).toContain("utilization");
+
+  // A roll that is too narrow produces an error and keeps the stale preview visible.
+  await page.locator("#roll-width").fill("3");
+  await expect(page.locator(".error-box")).toContainText(/does not fit in the fabric width|wider than the fabric/);
+  await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
+  await expect(page.locator(".stage-note")).toContainText("stale preview");
+  await page.locator("#roll-width").fill("150");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+  await expect(page.locator(".stage-note")).toHaveCount(0);
+  await expect(placements.locator(".card")).toHaveCount(2);
+
+  // Multiple rolls and aggregate totals.
+  await page.getByRole("button", { name: "+ Roll" }).click();
+  await expect(page.locator("aside.panel").first().locator(".card")).toHaveCount(2);
+  await expect(page.locator("aside.panel").last()).toContainText("All rolls totals");
+  await expect(page.locator("aside.panel").last()).toContainText("Rolls\n2");
+
+  // Switching back shows the first roll's placements again.
+  await page.locator("aside.panel").first().locator(".card").first().locator("button.piece-item").click();
+  await expect(placements.locator(".card")).toHaveCount(2);
+});
