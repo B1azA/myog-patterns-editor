@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { app } from "../state/app.svelte";
   import * as mut from "../project/mutations";
   import type { EditOptions } from "../state/app.svelte";
@@ -12,17 +13,16 @@
     PieceDef,
     PiecePreviewInfo,
     PointDef,
+    WorldPoint,
   } from "../project/types";
   import VariableTable from "./VariableTable.svelte";
 
-  const FALLBACK_PREVIEW: PiecePreviewInfo = {
-    svg: null,
-    viewBox: [200, 150],
-    marginMm: 10,
-    boundsLowMm: [0, 0],
-    points: [],
-    edges: [],
-  };
+  const DEFAULT_ZOOM = 3.5; // pixels per millimetre
+  const MIN_ZOOM = 0.01;
+  const MAX_ZOOM = 80;
+  const FIT_MAX_ZOOM = 12;
+  const DRAG_EDGE_INSET = 12; // px
+  const REVEAL_PAD = 28; // px
 
   const connectionTypes: { value: ConnectionType; label: string }[] = [
     { value: "line", label: "Line" },
@@ -42,35 +42,345 @@
     { value: "rename", label: "Rename" },
   ];
 
+  let stageEl: HTMLDivElement | undefined = $state();
   let overlaySvg: SVGSVGElement | undefined = $state();
+  let stageW = $state(0);
+  let stageH = $state(0);
+  let view = $state({ centerX: 0, centerY: 0, zoom: DEFAULT_ZOOM });
   let addPointMode = $state(false);
   let snapToGrid = $state(true);
   let gridStep = $state(1);
   let connectionType = $state<ConnectionType>("line");
   let pendingType = $state<ConnectionType | null>(null);
   let newOperationType = $state<OperationType>("add_notch");
+
+  let viewedPieceId: string | null = null;
+  let pendingInitialFit = false;
+  let pendingInitialFitRevision = 0;
+  let pendingRevealPointId = $state<string | null>(null);
+  let pendingRevealRevision = 0;
+
+  let panning: {
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startCenterX: number;
+    startCenterY: number;
+  } | null = null;
+
   let dragging: {
     pointId: string;
     pointerId: number;
-    inverse: DOMMatrix;
-    startSvgX: number;
-    startSvgY: number;
+    startClientX: number;
+    startClientY: number;
     startBaseX: number;
     startBaseY: number;
+    scale: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
   } | null = null;
 
   const piece = $derived.by(() => app.project.pieces.find((item) => item.id === app.ui.selectedPieceId) ?? null);
   const evaluation = $derived.by(() => (piece ? app.pieceEvals[piece.id] : undefined));
-  const previewInfo = $derived.by<PiecePreviewInfo>(() => evaluation?.preview ?? FALLBACK_PREVIEW);
+  const validPreview = $derived.by<PiecePreviewInfo | null>(() =>
+    evaluation?.ok && evaluation.preview?.svg ? evaluation.preview : null,
+  );
+  const worldPoints = $derived.by<WorldPoint[]>(() => evaluation?.evaluatedPoints ?? []);
   const baseFactor = $derived(unitFactor(app.project.unit));
   const baseUnit = $derived(app.project.unit);
   const displayUnit = $derived(app.project.displayUnit);
+  const scale = $derived(view.zoom * baseFactor);
+
+  const startPoint = $derived.by<WorldPoint | null>(() => {
+    const startId = piece?.start.pointId;
+    if (!startId) return null;
+    return worldPoints.find((item) => item.id === startId) ?? null;
+  });
+
+  const sketchSegments = $derived.by(() => {
+    const segments: { x1: number; y1: number; x2: number; y2: number }[] = [];
+    if (!piece || !evaluation || evaluation.ok) return segments;
+    let current: WorldPoint | null = startPoint;
+    for (const connection of piece.connections) {
+      const target =
+        connection.type === "close"
+          ? startPoint
+          : (worldPoints.find((item) => item.id === connection.toPointId) ?? null);
+      if (current && target) {
+        segments.push({ x1: current.x, y1: current.y, x2: target.x, y2: target.y });
+      }
+      current = target;
+    }
+    return segments;
+  });
+
+  const pointViews = $derived.by(() =>
+    worldPoints.map((point) => ({
+      ...point,
+      sx: stageW / 2 + (point.x - view.centerX) * scale,
+      sy: stageH / 2 + (point.y - view.centerY) * scale,
+      isStart: point.id === piece?.start.pointId,
+    })),
+  );
+
+  const sketchViews = $derived.by(() =>
+    sketchSegments.map((segment) => ({
+      x1: stageW / 2 + (segment.x1 - view.centerX) * scale,
+      y1: stageH / 2 + (segment.y1 - view.centerY) * scale,
+      x2: stageW / 2 + (segment.x2 - view.centerX) * scale,
+      y2: stageH / 2 + (segment.y2 - view.centerY) * scale,
+    })),
+  );
+
+  const gridLines = $derived.by(() => {
+    const empty = { x: [] as { pos: number; kind: string }[], y: [] as { pos: number; kind: string }[] };
+    if (!snapToGrid || !Number.isFinite(gridStep) || gridStep <= 0 || stageW < 1 || stageH < 1 || scale <= 0) {
+      return empty;
+    }
+    const visibleMinX = view.centerX - stageW / 2 / scale;
+    const visibleMaxX = view.centerX + stageW / 2 / scale;
+    const visibleMinY = view.centerY - stageH / 2 / scale;
+    const visibleMaxY = view.centerY + stageH / 2 / scale;
+    let step = gridStep;
+    // Keep lines readable at low zoom by showing a nice multiple of the snap step.
+    if (step * scale < 9) {
+      const nice = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
+      const need = 9 / (step * scale);
+      const multiplier = nice.find((value) => value >= need) ?? Math.ceil(need);
+      step *= multiplier;
+    }
+    const kindFor = (index: number) => (index === 0 ? "axis" : index % 5 === 0 ? "major" : "minor");
+    const x: { pos: number; kind: string }[] = [];
+    const y: { pos: number; kind: string }[] = [];
+    const startX = Math.ceil(visibleMinX / step);
+    const endX = Math.floor(visibleMaxX / step);
+    for (let index = startX; index <= endX && x.length < 400; index += 1) {
+      const pos = stageW / 2 + (index * step - view.centerX) * scale;
+      if (pos >= -1 && pos <= stageW + 1) x.push({ pos, kind: kindFor(index) });
+    }
+    const startY = Math.ceil(visibleMinY / step);
+    const endY = Math.floor(visibleMaxY / step);
+    for (let index = startY; index <= endY && y.length < 400; index += 1) {
+      const pos = stageH / 2 + (index * step - view.centerY) * scale;
+      if (pos >= -1 && pos <= stageH + 1) y.push({ pos, kind: kindFor(index) });
+    }
+    return { x, y };
+  });
+
+  const previewWorldStyle = $derived.by(() => {
+    const preview = validPreview;
+    if (!preview) return "";
+    const left = stageW / 2 + (preview.boundsLowMm[0] - preview.marginMm) * view.zoom - view.centerX * scale;
+    const top = stageH / 2 + (preview.boundsLowMm[1] - preview.marginMm) * view.zoom - view.centerY * scale;
+    const width = preview.viewBox[0] * view.zoom;
+    const height = preview.viewBox[1] * view.zoom;
+    return `left:${left}px;top:${top}px;width:${width}px;height:${height}px;`;
+  });
+
+  function clamp(value: number, min: number, max: number): number {
+    return Math.min(Math.max(value, min), max);
+  }
+
+  function measureStage(node: HTMLElement) {
+    const update = () => {
+      stageW = Math.max(1, node.clientWidth);
+      stageH = Math.max(1, node.clientHeight);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return {
+      destroy() {
+        observer.disconnect();
+      },
+    };
+  }
+
+  function worldToScreenX(x: number): number {
+    return stageW / 2 + (x - view.centerX) * scale;
+  }
+
+  function worldToScreenY(y: number): number {
+    return stageH / 2 + (y - view.centerY) * scale;
+  }
+
+  function clientToLocal(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = stageEl?.getBoundingClientRect();
+    return { x: clientX - (rect?.left ?? 0), y: clientY - (rect?.top ?? 0) };
+  }
+
+  function localToWorld(localX: number, localY: number): { x: number; y: number } {
+    const currentScale = view.zoom * baseFactor;
+    return {
+      x: view.centerX + (localX - stageW / 2) / currentScale,
+      y: view.centerY + (localY - stageH / 2) / currentScale,
+    };
+  }
+
+  function clientToBase(clientX: number, clientY: number, snap: boolean | null = null): { x: number; y: number } {
+    const local = clientToLocal(clientX, clientY);
+    const world = localToWorld(local.x, local.y);
+    let x = world.x;
+    let y = world.y;
+    const shouldSnap = snap === null ? snapToGrid : snap;
+    if (shouldSnap && gridStep > 0) {
+      x = Math.round(x / gridStep) * gridStep;
+      y = Math.round(y / gridStep) * gridStep;
+    }
+    return { x: roundClean(x, 4), y: roundClean(y, 4) };
+  }
+
+  function fitToPoints(points: { x: number; y: number }[]): void {
+    if (stageW < 1 || stageH < 1) return;
+    if (points.length === 0) {
+      view = { centerX: 0, centerY: 0, zoom: DEFAULT_ZOOM };
+      return;
+    }
+    const xs = points.map((point) => point.x);
+    const ys = points.map((point) => point.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    const widthMm = (maxX - minX) * baseFactor;
+    const heightMm = (maxY - minY) * baseFactor;
+    const padding = 76;
+    const availableW = Math.max(80, stageW - 2 * padding);
+    const availableH = Math.max(80, stageH - 2 * padding);
+    let zoom: number;
+    if (widthMm < 1e-6 && heightMm < 1e-6) {
+      zoom = DEFAULT_ZOOM;
+    } else {
+      zoom = Math.min(
+        widthMm > 1e-6 ? availableW / widthMm : Number.POSITIVE_INFINITY,
+        heightMm > 1e-6 ? availableH / heightMm : Number.POSITIVE_INFINITY,
+        FIT_MAX_ZOOM,
+      );
+    }
+    view = {
+      centerX: (minX + maxX) / 2,
+      centerY: (minY + maxY) / 2,
+      zoom: clamp(zoom, MIN_ZOOM, MAX_ZOOM),
+    };
+  }
+
+  function fitPiece(): void {
+    fitToPoints(worldPoints);
+  }
+
+  function revealPoint(point: { x: number; y: number }): void {
+    if (stageW < 1 || stageH < 1) return;
+    const screenX = worldToScreenX(point.x);
+    const screenY = worldToScreenY(point.y);
+    if (
+      screenX >= REVEAL_PAD &&
+      screenX <= stageW - REVEAL_PAD &&
+      screenY >= REVEAL_PAD &&
+      screenY <= stageH - REVEAL_PAD
+    ) {
+      return;
+    }
+    const dx = Math.abs(point.x - view.centerX);
+    const dy = Math.abs(point.y - view.centerY);
+    const currentScale = view.zoom * baseFactor;
+    const availableW = Math.max(80, stageW - 2 * REVEAL_PAD);
+    const availableH = Math.max(80, stageH - 2 * REVEAL_PAD);
+    let targetScale = currentScale;
+    if (dx > 1e-9) targetScale = Math.min(targetScale, availableW / dx);
+    if (dy > 1e-9) targetScale = Math.min(targetScale, availableH / dy);
+    const nextZoom = clamp(targetScale / baseFactor, MIN_ZOOM, MAX_ZOOM);
+    view = {
+      centerX: (view.centerX + point.x) / 2,
+      centerY: (view.centerY + point.y) / 2,
+      zoom: nextZoom,
+    };
+  }
+
+  function zoomBy(factor: number): void {
+    const next = clamp(view.zoom * factor, MIN_ZOOM, MAX_ZOOM);
+    view = { ...view, zoom: next };
+  }
+
+  function handleWheel(event: WheelEvent): void {
+    if (dragging || panning) return;
+    event.preventDefault();
+    if (!stageEl) return;
+    const local = clientToLocal(event.clientX, event.clientY);
+    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+    const factor = Math.exp(-delta * 0.0015);
+    const nextZoom = clamp(view.zoom * factor, MIN_ZOOM, MAX_ZOOM);
+    if (Math.abs(nextZoom - view.zoom) < 1e-12) return;
+    const world = localToWorld(local.x, local.y);
+    const nextScale = nextZoom * baseFactor;
+    view = {
+      zoom: nextZoom,
+      centerX: world.x - (local.x - stageW / 2) / nextScale,
+      centerY: world.y - (local.y - stageH / 2) / nextScale,
+    };
+  }
 
   $effect(() => {
     const id = app.ui.selectedPieceId;
-    void id;
-    pendingType = null;
-    addPointMode = false;
+    if (id !== viewedPieceId) {
+      viewedPieceId = id;
+      pendingInitialFit = false;
+      pendingRevealPointId = null;
+      pendingType = null;
+      addPointMode = false;
+      panning = null;
+      dragging = null;
+      if (!id) return;
+      const definition = untrack(() => app.project.pieces.find((item) => item.id === id) ?? null);
+      if (!definition || definition.points.length === 0) {
+        // A blank piece starts at a stable default origin; adding points later
+        // must not move the canvas.
+        view = { centerX: 0, centerY: 0, zoom: DEFAULT_ZOOM };
+        return;
+      }
+      const cached = untrack(() => app.pieceEvals[id]);
+      if (cached && stageW > 1 && stageH > 1) {
+        fitToPoints(cached.evaluatedPoints ?? []);
+        return;
+      }
+      pendingInitialFit = true;
+      pendingInitialFitRevision = untrack(() => app.revision);
+    }
+  });
+
+  $effect(() => {
+    if (!pendingInitialFit) return;
+    const id = app.ui.selectedPieceId;
+    if (!id) {
+      pendingInitialFit = false;
+      return;
+    }
+    if (app.revision !== pendingInitialFitRevision) {
+      // The user edited before the first fit completed; do not jump later.
+      pendingInitialFit = false;
+      return;
+    }
+    if (stageW < 2 || stageH < 2) return;
+    if (app.lastEvaluatedRevision < pendingInitialFitRevision) return;
+    const evaluated = app.pieceEvals[id];
+    if (!evaluated) return;
+    fitToPoints(evaluated.evaluatedPoints ?? []);
+    pendingInitialFit = false;
+  });
+
+  $effect(() => {
+    const pointId = pendingRevealPointId;
+    if (!pointId) return;
+    const id = app.ui.selectedPieceId;
+    if (!id) {
+      pendingRevealPointId = null;
+      return;
+    }
+    if (app.lastEvaluatedRevision < pendingRevealRevision) return;
+    const point = app.pieceEvals[id]?.evaluatedPoints?.find((item) => item.id === pointId);
+    pendingRevealPointId = null;
+    if (point && stageW > 0 && stageH > 0) revealPoint(point);
   });
 
   // -------------------------------------------------------------- editing --
@@ -188,6 +498,10 @@
       },
       { coalesce: `point:${id}:${key}` },
     );
+    if ((key === "x" || key === "y") && !dragging) {
+      pendingRevealPointId = id;
+      pendingRevealRevision = app.revision;
+    }
   }
 
   function pointIsReferenced(target: PieceDef, id: string): boolean {
@@ -217,7 +531,11 @@
 
   function addDefaultPoint(): void {
     const id = addPointAt(0, 0);
-    if (id) app.notify("Point added at the origin. Drag it on the canvas or edit its coordinates.", "info");
+    if (id) {
+      pendingRevealPointId = id;
+      pendingRevealRevision = app.revision;
+      app.notify("Point added at the origin. Drag it on the canvas or edit its coordinates.", "info");
+    }
   }
 
   function finishPendingConnection(targetId: string): void {
@@ -248,31 +566,26 @@
 
   // ----------------------------------------------------------- coordinates --
 
-  function clientToSvg(clientX: number, clientY: number): { x: number; y: number } {
-    if (!overlaySvg) return { x: 0, y: 0 };
-    const matrix = overlaySvg.getScreenCTM();
-    if (!matrix) return { x: 0, y: 0 };
-    const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
-    return { x: point.x, y: point.y };
-  }
-
-  function clientToBase(clientX: number, clientY: number, snap: boolean | null = null): { x: number; y: number } {
-    const info = previewInfo;
-    const local = clientToSvg(clientX, clientY);
-    let x = (local.x - info.marginMm + info.boundsLowMm[0]) / baseFactor;
-    let y = (local.y - info.marginMm + info.boundsLowMm[1]) / baseFactor;
-    const shouldSnap = snap === null ? snapToGrid : snap;
-    if (shouldSnap && gridStep > 0) {
-      x = Math.round(x / gridStep) * gridStep;
-      y = Math.round(y / gridStep) * gridStep;
-    }
-    return { x: roundClean(x, 4), y: roundClean(y, 4) };
+  function startPan(event: PointerEvent): void {
+    event.preventDefault();
+    panning = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startCenterX: view.centerX,
+      startCenterY: view.centerY,
+    };
+    overlaySvg?.setPointerCapture?.(event.pointerId);
   }
 
   function handleBackgroundPointerDown(event: PointerEvent): void {
+    if (event.button === 1) {
+      startPan(event);
+      return;
+    }
     if (event.button !== 0) return;
-    const coords = clientToBase(event.clientX, event.clientY);
     if (pendingType) {
+      const coords = clientToBase(event.clientX, event.clientY);
       const type = pendingType;
       let createdId: string | null = null;
       editPiece((draft) => {
@@ -286,8 +599,11 @@
       return;
     }
     if (addPointMode) {
+      const coords = clientToBase(event.clientX, event.clientY);
       addPointAt(coords.x, coords.y);
+      return;
     }
+    startPan(event);
   }
 
   function handlePointPointerDown(event: PointerEvent, pointId: string): void {
@@ -297,44 +613,71 @@
       finishPendingConnection(pointId);
       return;
     }
-    const info = previewInfo;
-    const point = info.points.find((item) => item.id === pointId);
-    const matrix = overlaySvg?.getScreenCTM();
-    if (!point || !matrix) return;
+    const point = worldPoints.find((item) => item.id === pointId);
+    if (!point) return;
     event.preventDefault();
-    const inverse = matrix.inverse();
-    const local = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse);
+    const currentScale = scale;
+    const halfW = stageW / 2 / currentScale - DRAG_EDGE_INSET / currentScale;
+    const halfH = stageH / 2 / currentScale - DRAG_EDGE_INSET / currentScale;
     dragging = {
       pointId,
       pointerId: event.pointerId,
-      inverse,
-      startSvgX: local.x,
-      startSvgY: local.y,
-      startBaseX: (point.x - info.marginMm + info.boundsLowMm[0]) / baseFactor,
-      startBaseY: (point.y - info.marginMm + info.boundsLowMm[1]) / baseFactor,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startBaseX: point.x,
+      startBaseY: point.y,
+      scale: currentScale,
+      minX: view.centerX - Math.max(0, halfW),
+      maxX: view.centerX + Math.max(0, halfW),
+      minY: view.centerY - Math.max(0, halfH),
+      maxY: view.centerY + Math.max(0, halfH),
     };
     overlaySvg?.setPointerCapture?.(event.pointerId);
   }
 
   function handlePointerMove(event: PointerEvent): void {
+    if (panning && panning.pointerId === event.pointerId) {
+      const currentScale = view.zoom * baseFactor;
+      view = {
+        ...view,
+        centerX: panning.startCenterX - (event.clientX - panning.startClientX) / currentScale,
+        centerY: panning.startCenterY - (event.clientY - panning.startClientY) / currentScale,
+      };
+      return;
+    }
     if (!dragging || dragging.pointerId !== event.pointerId) return;
-    const local = new DOMPoint(event.clientX, event.clientY).matrixTransform(dragging.inverse);
-    let x = dragging.startBaseX + (local.x - dragging.startSvgX) / baseFactor;
-    let y = dragging.startBaseY + (local.y - dragging.startSvgY) / baseFactor;
+    let x = dragging.startBaseX + (event.clientX - dragging.startClientX) / dragging.scale;
+    let y = dragging.startBaseY + (event.clientY - dragging.startClientY) / dragging.scale;
     if (snapToGrid && gridStep > 0) {
       x = Math.round(x / gridStep) * gridStep;
       y = Math.round(y / gridStep) * gridStep;
     }
-    patchPoint(dragging.pointId, { x: cleanNumber(roundClean(x, 4)), y: cleanNumber(roundClean(y, 4)) }, "xy");
+    // A mouse drag cannot leave the visible canvas; pan or zoom out instead.
+    x = clamp(x, dragging.minX, dragging.maxX);
+    y = clamp(y, dragging.minY, dragging.maxY);
+    patchPoint(
+      dragging.pointId,
+      { x: cleanNumber(roundClean(x, 4)), y: cleanNumber(roundClean(y, 4)) },
+      "xy",
+    );
   }
 
-  function handlePointerUp(event: PointerEvent): void {
-    if (!dragging || dragging.pointerId !== event.pointerId) return;
+  function releasePointerCapture(event: PointerEvent): void {
     try {
       overlaySvg?.releasePointerCapture?.(event.pointerId);
     } catch {
       // Pointer capture may already have been released.
     }
+  }
+
+  function handlePointerUp(event: PointerEvent): void {
+    if (panning && panning.pointerId === event.pointerId) {
+      releasePointerCapture(event);
+      panning = null;
+      return;
+    }
+    if (!dragging || dragging.pointerId !== event.pointerId) return;
+    releasePointerCapture(event);
     dragging = null;
     app.endCoalesce();
   }
@@ -695,32 +1038,75 @@
         <button class="btn small" onclick={() => (pendingType = null)}>Cancel</button>
       {/if}
       <span class="spacer"></span>
-      <label class="check small" title="Snap point coordinates to the grid">
+      <div class="row" role="group" aria-label="Canvas zoom">
+        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out" aria-label="Zoom out">−</button>
+        <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in" aria-label="Zoom in">+</button>
+        <button class="btn small" onclick={fitPiece} title="Fit the piece into the canvas" aria-label="Fit piece">Fit</button>
+      </div>
+      <label class="check small" title="Snap point coordinates to the grid and show the grid">
         <input type="checkbox" bind:checked={snapToGrid} /> snap
       </label>
       <input class="mono" type="number" min="0.0001" step="0.5" style="width:68px" bind:value={gridStep} aria-label="Grid step" title={`Grid step in ${baseUnit}`} />
       <span class="muted small">{baseUnit}</span>
     </div>
 
-    <div class="canvas-panel">
-      <div class="svg-stage">
-        {#if previewInfo.svg}
-          <div class="svg-preview-layer">{@html previewInfo.svg}</div>
+    <div class="canvas-panel plain">
+      <div class="svg-stage" bind:this={stageEl} use:measureStage onwheel={handleWheel}>
+        {#if snapToGrid && gridLines.x.length + gridLines.y.length > 0}
+          <svg class="grid-layer" width={stageW} height={stageH} viewBox={`0 0 ${stageW} ${stageH}`} aria-hidden="true">
+            {#each gridLines.x as line (line.pos)}
+              <line class={`grid-line ${line.kind}`} x1={line.pos} y1="0" x2={line.pos} y2={stageH} />
+            {/each}
+            {#each gridLines.y as line (line.pos)}
+              <line class={`grid-line ${line.kind}`} x1="0" y1={line.pos} x2={stageW} y2={line.pos} />
+            {/each}
+          </svg>
+        {/if}
+        {#if validPreview}
+          <div class="svg-preview-layer world" style={previewWorldStyle}>{@html validPreview.svg}</div>
         {/if}
         <svg
           bind:this={overlaySvg}
           class="overlay"
           class:pointer={addPointMode || pendingType !== null}
-          viewBox={`0 0 ${previewInfo.viewBox[0]} ${previewInfo.viewBox[1]}`}
+          class:panning={panning !== null}
+          width={stageW}
+          height={stageH}
+          viewBox={`0 0 ${stageW} ${stageH}`}
           onpointermove={handlePointerMove}
           onpointerup={handlePointerUp}
           onpointercancel={handlePointerUp}
         >
-          <rect x="0" y="0" width={previewInfo.viewBox[0]} height={previewInfo.viewBox[1]} fill="transparent" onpointerdown={handleBackgroundPointerDown} />
-          {#each previewInfo.points as point (point.id)}
-            <g class="point-handle" class:target={pendingType !== null} onpointerdown={(event) => handlePointPointerDown(event, point.id)}>
-              <circle cx={point.x} cy={point.y} r="2" fill={pendingType ? "#1f6f5c" : "#ffffff"} stroke="#1f6f5c" stroke-width="0.55" />
-              <text x={point.x + 2.7} y={point.y - 2.3} font-size="3.4" font-weight="700" fill="#17372e" style="pointer-events:none; user-select:none">{point.name}</text>
+          <rect x="0" y="0" width={stageW} height={stageH} fill="transparent" onpointerdown={handleBackgroundPointerDown} />
+          {#if piece && evaluation && !evaluation.ok}
+            <g class="sketch" pointer-events="none">
+              {#each sketchViews as segment, index (index)}
+                <line x1={segment.x1} y1={segment.y1} x2={segment.x2} y2={segment.y2} stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 4" stroke-linecap="round" />
+              {/each}
+            </g>
+          {/if}
+          {#each pointViews as point (point.id)}
+            <g
+              class="point-handle"
+              class:target={pendingType !== null}
+              class:start={point.isStart}
+              transform={`translate(${point.sx} ${point.sy})`}
+              onpointerdown={(event) => handlePointPointerDown(event, point.id)}
+            >
+              <title>{point.name}: ({point.x.toFixed(2)}, {point.y.toFixed(2)}) {baseUnit}</title>
+              {#if point.isStart}
+                <circle r="10" fill="none" stroke="#1f6f5c" stroke-width="1.5" opacity="0.55" pointer-events="none" />
+              {/if}
+              <circle r="11" fill="transparent" />
+              <circle r="6.5" fill={pendingType ? "#1f6f5c" : point.isStart ? "#e3f0eb" : "#ffffff"} stroke="#1f6f5c" stroke-width="2.4" />
+              <text
+                x="11"
+                y="-9"
+                font-size="13"
+                font-weight="700"
+                fill="#17372e"
+                style="pointer-events:none; user-select:none; paint-order:stroke; stroke:#ffffff; stroke-width:3px; stroke-linejoin:round;"
+              >{point.name}</text>
             </g>
           {/each}
         </svg>
@@ -728,39 +1114,40 @@
           <div class="stage-empty">Select or create a piece in the left panel.</div>
         {:else if !evaluation}
           <div class="stage-empty">Waiting for the Python preview…</div>
-        {:else if !previewInfo.svg && previewInfo.points.length === 0 && !piece.points.length}
+        {:else if piece.points.length === 0}
           <div class="stage-empty">
             <strong>Start a piece on the grid.</strong><br />
             Enable <em>+ Add point</em> and click the canvas, or add a point from the Points section. Then choose a start point and add connections.
           </div>
-        {:else if !previewInfo.svg}
-          <div class="stage-empty">
-            The piece cannot be built yet. Points stay editable in the overlay and the table while you fix the error shown below.
+        {:else if !validPreview && evaluation.ok}
+          <div class="stage-empty">The preview could not be rendered, but points remain editable.</div>
+        {/if}
+        {#if evaluation && (!evaluation.ok || evaluation.warnings.length > 0)}
+          <div class="canvas-notices">
+            {#if !evaluation.ok}
+              <div class="error-box">
+                <strong>Live preview paused.</strong> The canvas shows the current points and connections as a schematic. Fix the piece to render it again.
+                {#each evaluation.errors as item, index (index)}
+                  <div class="mono">{item.path ? `${item.path}: ` : ""}{item.message}</div>
+                {/each}
+              </div>
+            {/if}
+            {#if evaluation.warnings.length > 0}
+              <div class="warning-box">
+                {#each evaluation.warnings as warning, index (index)}
+                  <div>{warning}</div>
+                {/each}
+              </div>
+            {/if}
           </div>
         {/if}
         {#if piece}
           <div class="stage-note">
-            y grows downward (SVG coordinates) · grid {gridStep} {baseUnit} · coordinates and sizes in the table use {baseUnit}
+            drag empty canvas (or middle mouse) to pan · wheel to zoom · y grows downward · {#if snapToGrid}grid {gridStep} {baseUnit} · {/if}coordinates in {baseUnit}
           </div>
         {/if}
       </div>
     </div>
-
-    {#if evaluation && !evaluation.ok}
-      <div class="error-box" style="margin-bottom:0">
-        <strong>Preview shows the last valid state.</strong> Fix the piece to update it.
-        {#each evaluation.errors as item, index (index)}
-          <div class="mono">{item.path ? `${item.path}: ` : ""}{item.message}</div>
-        {/each}
-      </div>
-    {/if}
-    {#if evaluation && evaluation.warnings.length > 0}
-      <div class="warning-box" style="margin-bottom:0">
-        {#each evaluation.warnings as warning, index (index)}
-          <div>{warning}</div>
-        {/each}
-      </div>
-    {/if}
   </section>
 
   <!-- right: inspector -->

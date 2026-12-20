@@ -289,6 +289,14 @@ export interface EvaluatedPoint {
   y: number;
 }
 
+export interface WorldPoint {
+  id: string;
+  name: string;
+  /** Evaluated point coordinates in the project's base unit. */
+  x: number;
+  y: number;
+}
+
 export interface PiecePreviewInfo {
   svg: string | null;
   viewBox: [number, number];
@@ -303,6 +311,7 @@ export interface PieceEval {
   errors: EvalError[];
   warnings: string[];
   preview: PiecePreviewInfo | null;
+  evaluatedPoints?: WorldPoint[];
   boundsMm?: [number, number, number, number];
   outlineBoundsMm?: [number, number, number, number];
   areaMm2?: number;

@@ -617,34 +617,18 @@ def _raw_points_for_error(piece: dict, global_scope: dict) -> list[dict]:
     return result
 
 
-def _fallback_preview(raw_points: list[dict]) -> dict | None:
-    """Overlay-only preview (no SVG) so points stay clickable before the piece builds."""
-    if not raw_points:
-        return None
-    margin = 10.0
-    min_x = min([0.0] + [point["xMm"] for point in raw_points])
-    min_y = min([0.0] + [point["yMm"] for point in raw_points])
-    max_x = max(point["xMm"] for point in raw_points)
-    max_y = max(point["yMm"] for point in raw_points)
-    view_w = max(200.0, 2.0 * margin + max_x - min_x)
-    view_h = max(150.0, 2.0 * margin + max_y - min_y)
-    points = [
+def _points_in_base(project: dict, raw_points: list[dict]) -> list[dict]:
+    """Convert evaluated point coordinates (mm) to the project's base unit."""
+    mp.set_units(project["unit"])
+    return [
         {
             "id": point["id"],
             "name": point["name"],
-            "x": margin + point["xMm"] - min_x,
-            "y": margin + point["yMm"] - min_y,
+            "x": float(mp.from_mm(point["xMm"])),
+            "y": float(mp.from_mm(point["yMm"])),
         }
         for point in raw_points
     ]
-    return {
-        "svg": None,
-        "viewBox": [view_w, view_h],
-        "marginMm": margin,
-        "boundsLowMm": [min_x, min_y],
-        "points": points,
-        "edges": [],
-    }
 
 
 def _evaluate_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id: dict) -> dict:
@@ -658,7 +642,8 @@ def _evaluate_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id
             "ok": False,
             "errors": [{"path": exc.path, "message": exc.message, "code": exc.code}],
             "warnings": [],
-            "preview": _fallback_preview(raw_points),
+            "preview": None,
+            "evaluatedPoints": _points_in_base(project, raw_points),
             "edges": [],
         }
     edges = _edges_json(result)
@@ -667,6 +652,7 @@ def _evaluate_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id
     except Exception as exc:  # pragma: no cover - defensive UI resilience
         errors.append({"path": "preview", "message": f"{type(exc).__name__}: {exc}", "code": "internal"})
         preview = None
+    evaluated_points = _points_in_base(project, info["points"])
     low, high = result.bounds
     outline_points = np.vstack([result.stitch, result.cut])
     outline_low = outline_points.min(axis=0)
@@ -676,6 +662,7 @@ def _evaluate_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id
         "errors": errors,
         "warnings": list(result.warnings),
         "preview": preview,
+        "evaluatedPoints": evaluated_points,
         "boundsMm": [float(low[0]), float(low[1]), float(high[0]), float(high[1])],
         "outlineBoundsMm": [
             float(outline_low[0]),

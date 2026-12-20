@@ -53,6 +53,7 @@ class AppState {
 
   pieceEvals = $state<Record<string, PieceEval>>({});
   seamEvals = $state<Record<string, SeamEval>>({});
+  lastEvaluatedRevision = $state(0);
   globalError = $state<EvalError | null>(null);
 
   engineReady = $state(false);
@@ -302,6 +303,7 @@ class AppState {
     if (!engine || !this.engineReady) return;
     const seq = ++this.evalSeq;
     const snapshot = this.snapshot();
+    const requestRevision = this.revision;
     this.evalTimer = setTimeout(async () => {
       this.evalTimer = null;
       try {
@@ -321,20 +323,20 @@ class AppState {
             next[piece.id] = evaluated;
           } else {
             const previous = this.pieceEvals[piece.id];
-            next[piece.id] = previous
-              ? {
-                  ...previous,
-                  ok: false,
-                  errors: evaluated.errors,
-                  warnings: evaluated.warnings,
-                  edges: previous.edges,
-                  preview: previous.preview?.svg ? previous.preview : (evaluated.preview ?? previous.preview),
-                }
-              : evaluated;
+            // Never keep a stale SVG preview for an invalid piece: the editor
+            // canvas draws a schematic sketch from the current points/connections
+            // instead, so removed geometry disappears immediately.
+            next[piece.id] = {
+              ...evaluated,
+              preview: null,
+              evaluatedPoints: evaluated.evaluatedPoints ?? [],
+              edges: previous?.edges ?? evaluated.edges,
+            };
           }
         }
         this.pieceEvals = next;
         this.seamEvals = result.seams ?? {};
+        this.lastEvaluatedRevision = requestRevision;
       } catch (error) {
         if (seq !== this.evalSeq) return;
         if (error instanceof EngineError && error.code === "not-ready") return;

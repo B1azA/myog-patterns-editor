@@ -22,8 +22,7 @@ function pieceBadge(page: Page): Locator {
   return page.locator(".panel-head").filter({ hasText: "Piece inspector" }).locator(".badge");
 }
 
-/** Build a closed four-point rectangle through the actual canvas and inspector UI. */
-async function buildRectanglePiece(page: Page): Promise<void> {
+async function addRectanglePoints(page: Page): Promise<void> {
   await page.getByRole("button", { name: "+ Add point" }).click();
   const overlay = page.locator("svg.overlay").first();
   const box = await overlay.boundingBox();
@@ -37,7 +36,11 @@ async function buildRectanglePiece(page: Page): Promise<void> {
   await click(0.28, 0.62);
   await page.getByRole("button", { name: /Adding points/ }).click();
   await page.waitForTimeout(250);
+}
 
+/** Build a closed four-point rectangle through the actual canvas and inspector UI. */
+async function buildRectanglePiece(page: Page): Promise<void> {
+  await addRectanglePoints(page);
   const points = section(page, "Points");
   await page.locator("#start-point").selectOption({ label: "A" });
   for (const index of [1, 2, 3]) {
@@ -55,6 +58,12 @@ async function readDownload(download: Download): Promise<string> {
   const path = await download.path();
   if (!path) throw new Error("Download has no path");
   return fs.readFileSync(path, "utf8");
+}
+
+async function centerOf(locator: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error("Element has no bounding box");
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: box.width, height: box.height };
 }
 
 test("piece editor: variables, invalid-state resilience, annotations, holes, operations, duplicate and seams", async ({
@@ -80,10 +89,13 @@ test("piece editor: variables, invalid-state resilience, annotations, holes, ope
   await xInputs.nth(2).fill("W +");
   await expect(pieceBadge(page)).toHaveText("invalid");
   await expect(page.locator(".error-box")).toContainText("points[2].x");
-  await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
+  // Invalid state shows the schematic instead of a stale SVG preview.
+  await expect(page.locator(".svg-preview-layer svg")).toHaveCount(0);
+  await expect(page.locator("svg.overlay .point-handle")).toHaveCount(3);
   await xInputs.nth(2).fill("W + 2");
   await expect(pieceBadge(page)).toHaveText("valid");
   await expect(page.locator(".error-box")).toHaveCount(0);
+  await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
 
   // Free annotation is rendered in the live SVG preview.
   const annotations = await openSection(page, "Free annotations");
@@ -118,6 +130,151 @@ test("piece editor: variables, invalid-state resilience, annotations, holes, ope
   await page.waitForTimeout(500);
   await expect(pieceBadge(page)).toHaveText("valid");
   await expect(page.locator(".error-box")).toHaveCount(0);
+});
+
+test("piece canvas: grid, stable view, pan/zoom, fixed-size points, drag clamp, reveal and live removal", async ({
+  page,
+}) => {
+  await openApp(page);
+  await addRectanglePoints(page);
+  const stage = page.locator(".svg-stage");
+  const stageBox = await stage.boundingBox();
+  if (!stageBox) throw new Error("Canvas stage is missing");
+
+  // Grid is visible exactly when snapping is enabled.
+  await expect(page.locator(".grid-layer")).toHaveCount(1);
+  expect(await page.locator(".grid-layer line").count()).toBeGreaterThan(4);
+  const snapCheckbox = page.locator(".toolbar-row label.check").filter({ hasText: "snap" }).locator('input[type="checkbox"]');
+  await snapCheckbox.uncheck();
+  await expect(page.locator(".grid-layer")).toHaveCount(0);
+  await snapCheckbox.check();
+  await expect(page.locator(".grid-layer")).toHaveCount(1);
+
+  const handles = page.locator("svg.overlay g.point-handle");
+  const visualCircles = page.locator('svg.overlay g.point-handle circle[r="6.5"]');
+  await expect(handles).toHaveCount(4);
+  await expect(visualCircles).toHaveCount(4);
+
+  const aBefore = await centerOf(handles.nth(0));
+  const bBefore = await centerOf(handles.nth(1));
+  const sizeBefore = await centerOf(visualCircles.nth(0));
+
+  // Adding a connection must not move, zoom or refit the canvas.
+  const points = section(page, "Points");
+  await page.locator("#start-point").selectOption({ label: "A" });
+  await page.getByLabel("Connection type").selectOption("line");
+  await page.getByRole("button", { name: "Add connection" }).click();
+  await points.getByRole("button", { name: "Use as target" }).nth(1).click();
+  await page.waitForTimeout(450);
+  let aNow = await centerOf(handles.nth(0));
+  let bNow = await centerOf(handles.nth(1));
+  expect(Math.abs(aNow.x - aBefore.x)).toBeLessThan(0.75);
+  expect(Math.abs(aNow.y - aBefore.y)).toBeLessThan(0.75);
+  expect(Math.abs(bNow.x - bBefore.x)).toBeLessThan(0.75);
+  expect(Math.abs(bNow.y - bBefore.y)).toBeLessThan(0.75);
+
+  for (const index of [2, 3]) {
+    await page.getByRole("button", { name: "Add connection" }).click();
+    await points.getByRole("button", { name: "Use as target" }).nth(index).click();
+  }
+  await page.getByLabel("Connection type").selectOption("close");
+  await page.getByRole("button", { name: "Add connection" }).click();
+  await expect(pieceBadge(page)).toHaveText("valid");
+  aNow = await centerOf(handles.nth(0));
+  bNow = await centerOf(handles.nth(1));
+  expect(Math.abs(aNow.x - aBefore.x)).toBeLessThan(0.75);
+  expect(Math.abs(aNow.y - aBefore.y)).toBeLessThan(0.75);
+  expect(Math.abs(bNow.x - bBefore.x)).toBeLessThan(0.75);
+  expect(Math.abs(bNow.y - bBefore.y)).toBeLessThan(0.75);
+
+  // Wheel zooms around the pointer and points keep the same on-screen size.
+  const spanBefore = Math.hypot(bNow.x - aNow.x, bNow.y - aNow.y);
+  await page.mouse.move(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
+  await page.mouse.wheel(0, -500);
+  await page.waitForTimeout(250);
+  const aZoom = await centerOf(handles.nth(0));
+  const bZoom = await centerOf(handles.nth(1));
+  const spanAfterZoom = Math.hypot(bZoom.x - aZoom.x, bZoom.y - aZoom.y);
+  expect(spanAfterZoom).toBeGreaterThan(spanBefore * 1.2);
+  const sizeAfterZoom = await centerOf(visualCircles.nth(0));
+  expect(Math.abs(sizeAfterZoom.width - sizeBefore.width)).toBeLessThan(0.75);
+  expect(Math.abs(sizeAfterZoom.height - sizeBefore.height)).toBeLessThan(0.75);
+
+  // Dragging empty canvas pans the view without changing the project.
+  const panStart = { x: stageBox.x + stageBox.width * 0.9, y: stageBox.y + stageBox.height * 0.12 };
+  await page.mouse.move(panStart.x, panStart.y);
+  await page.mouse.down();
+  await page.mouse.move(panStart.x + 60, panStart.y + 40, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  const aPan = await centerOf(handles.nth(0));
+  expect(aPan.x - aZoom.x).toBeGreaterThan(48);
+  expect(aPan.y - aZoom.y).toBeGreaterThan(30);
+
+  // Dragging a point with the mouse is clamped to the visible canvas.
+  const aBox = await handles.nth(0).boundingBox();
+  if (!aBox) throw new Error("Point A handle missing");
+  await page.mouse.move(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(stageBox.x + stageBox.width + 500, stageBox.y + stageBox.height + 500, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(500);
+  const clamped = await centerOf(visualCircles.nth(0));
+  expect(clamped.x).toBeGreaterThan(stageBox.x + 6);
+  expect(clamped.x).toBeLessThan(stageBox.x + stageBox.width - 6);
+  expect(clamped.y).toBeGreaterThan(stageBox.y + 6);
+  expect(clamped.y).toBeLessThan(stageBox.y + stageBox.height - 6);
+  await expect(page.locator(".error-box")).toHaveCount(0);
+
+  // A far typed coordinate auto-zooms/pans so the point stays visible.
+  await points.locator('input[aria-label="Point x expression"]').nth(1).fill("100");
+  await expect
+    .poll(async () => (await handles.nth(1).locator("title").textContent()) ?? "")
+    .toContain("(100.00,");
+  await expect
+    .poll(async () => {
+      const box = await visualCircles.nth(1).boundingBox();
+      return (
+        !!box &&
+        box.x >= stageBox.x &&
+        box.x + box.width <= stageBox.x + stageBox.width &&
+        box.y >= stageBox.y &&
+        box.y + box.height <= stageBox.y + stageBox.height
+      );
+    })
+    .toBe(true);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+
+  // Fit brings every point back into view and pixel size stays constant.
+  await page.getByRole("button", { name: "Fit piece" }).click();
+  await page.waitForTimeout(200);
+  for (let index = 0; index < 4; index += 1) {
+    const box = await visualCircles.nth(index).boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(stageBox.x);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(stageBox.x + stageBox.width);
+    expect(box!.y).toBeGreaterThanOrEqual(stageBox.y);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(stageBox.y + stageBox.height);
+  }
+  const sizeAfterFit = await centerOf(visualCircles.nth(0));
+  expect(Math.abs(sizeAfterFit.width - sizeBefore.width)).toBeLessThan(0.75);
+
+  // Removing the closing connection of a holed piece makes it invalid; the old
+  // outline/connection must disappear immediately and the schematic must show
+  // only the three remaining connections.
+  const holes = await openSection(page, "Holes");
+  await holes.getByRole("button", { name: "+ Polygon hole" }).click();
+  await page.waitForTimeout(500);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  const connections = section(page, "Connections");
+  await expect(connections.locator(".card")).toHaveCount(4);
+  await connections.locator(".card").last().locator('button[title="Remove connection"]').click();
+  await expect(pieceBadge(page)).toHaveText("invalid");
+  await expect(page.locator(".svg-preview-layer svg")).toHaveCount(0);
+  await expect(page.locator("svg.overlay .sketch line")).toHaveCount(3);
+  await expect(connections.locator(".card")).toHaveCount(3);
+  await expect(page.locator(".error-box")).toContainText("Live preview paused");
 });
 
 test("project files: save, new, load, validation errors and autosave restore", async ({ page }) => {
