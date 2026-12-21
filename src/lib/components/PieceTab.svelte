@@ -205,11 +205,15 @@
     };
   });
 
+  // Corner rounding inserts extra fillet_arc edges into the evaluation; the
+  // remaining edges still correspond one-to-one with piece connections.
+  const connectionEdges = $derived((evaluation?.edges ?? []).filter((edge) => edge.kind !== "fillet_arc"));
+
   const connectionHitViews = $derived.by(() => {
     if (!piece || !evaluation?.ok) return [];
     const factor = baseFactor;
     return piece.connections.flatMap((connection, index) => {
-      const edge = evaluation.edges.find((item) => item.index === index) ?? evaluation.edges[index];
+      const edge = connectionEdges[index];
       if (!edge?.pointsMm?.length) return [];
       const points = edge.pointsMm
         .map(([x, y]) => `${worldToScreenX(x / factor).toFixed(2)},${worldToScreenY(y / factor).toFixed(2)}`)
@@ -228,7 +232,7 @@
   );
   const dialogTitle = $derived.by(() => {
     if (!piece || !dialogConnection || dialogIndex < 0) return "Connection parameters";
-    return connectionTitle(dialogIndex, dialogConnection, piece.points, evaluation?.edges[dialogIndex]?.letter);
+    return connectionTitle(dialogIndex, dialogConnection, piece.points, connectionEdges[dialogIndex]?.letter);
   });
 
   const sketchViews = $derived.by(() =>
@@ -1971,7 +1975,7 @@
                 count={piece.connections.length}
                 {piece}
                 {baseUnit}
-                edgeLetter={evaluation?.edges[index]?.letter ?? null}
+                edgeLetter={connectionEdges[index]?.letter ?? null}
                 onPatch={patchConnection}
                 onChangeType={changeConnectionType}
                 onMove={moveConnection}
@@ -2386,7 +2390,7 @@
           count={piece.connections.length}
           {piece}
           {baseUnit}
-          edgeLetter={evaluation?.edges[dialogIndex]?.letter ?? null}
+          edgeLetter={connectionEdges[dialogIndex]?.letter ?? null}
           showTitle={false}
           onPatch={patchConnection}
           onChangeType={changeConnectionType}

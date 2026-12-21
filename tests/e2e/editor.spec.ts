@@ -982,6 +982,23 @@ test("piece point numbering, connection titles and double-click connection edito
   await expect(dialog.locator(".modal-head h2")).toHaveText("#2 B · line → 3");
   await page.locator(".modal-backdrop").click({ position: { x: 5, y: 5 } });
   await expect(dialog).toHaveCount(0);
+
+  // A corner radius creates an extra fillet_arc edge in evaluation; connection
+  // hit paths must still map to the right connections (including the last two).
+  const secondCard = connections.locator(".card").nth(1);
+  await secondCard.locator(".grid3 input.mono").nth(1).fill("1");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".connection-hit")).toHaveCount(4);
+  await page.locator(".connection-hit").nth(3).dispatchEvent("dblclick");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".modal-head h2")).toContainText("#4");
+  await expect(dialog.locator(".modal-head h2")).toContainText("close");
+  await page.keyboard.press("Escape");
+  await page.locator(".connection-hit").nth(2).dispatchEvent("dblclick");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".modal-head h2")).toContainText("#3");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
 });
 
 test("keyboard shortcuts, shortcut help modal and input guards", async ({ page }) => {
