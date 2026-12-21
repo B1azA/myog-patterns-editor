@@ -1,7 +1,8 @@
 import { lettersFor, isMultiPointConnection } from "./project/mutations";
+import { CONNECTION_TYPE_HINTS } from "./hints";
 import type { ConnectionDef, ConnectionType, PointDef } from "./project/types";
 
-export const CONNECTION_TYPES: { value: ConnectionType; label: string }[] = [
+const CONNECTION_TYPE_DEFS: { value: ConnectionType; label: string }[] = [
   { value: "line", label: "Line" },
   { value: "parabola", label: "Parabola" },
   { value: "catenary", label: "Catenary" },
@@ -13,6 +14,12 @@ export const CONNECTION_TYPES: { value: ConnectionType; label: string }[] = [
   { value: "arc3", label: "Arc through 3 points" },
   { value: "close", label: "Close (return to start)" },
 ];
+
+export const CONNECTION_TYPES: { value: ConnectionType; label: string; hint: string }[] =
+  CONNECTION_TYPE_DEFS.map((option) => ({
+    ...option,
+    hint: CONNECTION_TYPE_HINTS[option.value] ?? "",
+  }));
 
 export function connectionTargetIds(connection: ConnectionDef): string[] {
   if (connection.type === "close") return [];

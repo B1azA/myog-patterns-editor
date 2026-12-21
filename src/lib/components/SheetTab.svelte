@@ -2,6 +2,7 @@
   import { app } from "../state/app.svelte";
   import { errorText } from "../engine/client";
   import { hasOpenModal, isEditableTarget } from "../shortcuts";
+  import { HINTS } from "../hints";
   import * as mut from "../project/mutations";
   import { buildScreenGrid, clampValue } from "../canvas/grid";
   import { buildRotationGhostShape } from "../canvas/shape";
@@ -1109,6 +1110,7 @@
       <div class="row mb">
         <select
           aria-label="Add piece instance"
+          data-hint={HINTS.sheetAddInstance}
           value=""
           onchange={(event) => {
             const value = event.currentTarget.value;
@@ -1195,22 +1197,22 @@
       <span class="small muted">Drag a piece to move it. Use the round handle above the selection to rotate (15° snap; Shift = free).</span>
       <span class="spacer"></span>
       <div class="row" role="group" aria-label="Canvas zoom">
-        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out (-)" aria-label="Zoom out">−</button>
-        <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in (+)" aria-label="Zoom in">+</button>
+        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} data-hint={HINTS["Zoom out"]} aria-label="Zoom out">−</button>
+        <button class="btn small" onclick={() => zoomBy(1.25)} data-hint={HINTS["Zoom in"]} aria-label="Zoom in">+</button>
         <button
           class="btn small"
           onclick={fitSheetView}
-          title="Fit the sheet into the canvas (F)"
+          data-hint={HINTS["Fit sheet"]}
           aria-label="Fit sheet"
         >Fit</button>
       </div>
-      <label class="check small" title="Show the grid (G; independent of snapping)">
+      <label class="check small" data-hint={HINTS.grid}>
         <input type="checkbox" bind:checked={showGrid} /> grid
       </label>
-      <label class="check small" title="Snap coordinates to the grid (S)">
+      <label class="check small" data-hint={HINTS.snap}>
         <input type="checkbox" bind:checked={snapToGrid} /> snap
       </label>
-      <input class="mono" type="number" min="0.0001" step="0.5" style="width:68px" bind:value={gridStep} aria-label="Grid step" title={`Grid step in ${baseUnit}`} />
+      <input class="mono" type="number" min="0.0001" step="0.5" style="width:68px" bind:value={gridStep} aria-label="Grid step" />
       <span class="muted small">{baseUnit}</span>
       {#if exporting}
         <span class="badge">exporting {exporting}…</span>
@@ -1520,7 +1522,7 @@
             </div>
           </div>
           <div class="muted tiny mt">Tiled pages carry registration marks, a 1:1 check bar and “Print at 100%” instructions. PDF is produced by the browser print dialog.</div>
-          <button class="btn primary mt" onclick={openTiled} disabled={!canExport || tiledBusy}>
+          <button class="btn primary mt" onclick={openTiled} disabled={!canExport || tiledBusy} data-hint={HINTS.printTiled}>
             {#if tiledBusy}Rendering pages…{:else}Print tiled pages / PDF{/if}
           </button>
         </div>
@@ -1533,10 +1535,10 @@
             <div class="muted small mb">Fix sheet errors and add at least one piece before exporting.</div>
           {/if}
           <div class="grid2">
-            <button class="btn" onclick={() => runExport("svg")} disabled={!canExport}>SVG sheet</button>
-            <button class="btn" onclick={() => runExport("dxf")} disabled={!canExport}>DXF</button>
-            <button class="btn" onclick={() => runExport("csv")} disabled={!canExport}>Overview CSV</button>
-            <button class="btn" onclick={() => runExport("json")} disabled={!canExport}>Overview JSON</button>
+            <button class="btn" onclick={() => runExport("svg")} disabled={!canExport} data-hint={HINTS.exportSvg}>SVG sheet</button>
+            <button class="btn" onclick={() => runExport("dxf")} disabled={!canExport} data-hint={HINTS.exportDxf}>DXF</button>
+            <button class="btn" onclick={() => runExport("csv")} disabled={!canExport} data-hint={HINTS.exportCsv}>Overview CSV</button>
+            <button class="btn" onclick={() => runExport("json")} disabled={!canExport} data-hint={HINTS.exportJson}>Overview JSON</button>
           </div>
           <div class="muted tiny mt">Current display/export unit: <strong>{displayUnit}</strong>. Calibration square and labels use it; physical scale is always 1:1.</div>
         </div>

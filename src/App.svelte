@@ -5,6 +5,7 @@
   import PieceTab from "./lib/components/PieceTab.svelte";
   import SheetTab from "./lib/components/SheetTab.svelte";
   import { SHORTCUT_GROUPS, hasOpenModal, isEditableTarget } from "./lib/shortcuts";
+  import { HINTS, hintScope } from "./lib/hints";
   import { UNIT_OPTIONS } from "./lib/units";
   import type { Unit } from "./lib/project/types";
 
@@ -184,7 +185,7 @@
   </div>
 {/if}
 
-<div class="app-shell" class:engine-pending={!app.engineReady}>
+<div class="app-shell" class:engine-pending={!app.engineReady} {@attach hintScope}>
   <header class="topbar">
     <div class="brand">myog-patterns <span>editor</span></div>
     <input
@@ -193,12 +194,12 @@
       aria-label="Project name"
       value={app.project.name}
       oninput={onProjectName}
-      title="Project name"
+      data-hint={HINTS["Project name"]}
     />
     <span class="unit-pill" title="Project unit for formulas and inputs; fixed for the life of the project">base {app.project.unit}</span>
-    <label class="topbar-label">
+    <label class="topbar-label" data-hint={HINTS["Display / export"]}>
       Display / export
-      <select value={app.project.displayUnit} onchange={onDisplayUnit} title="Display and export unit; only final values and labels are converted">
+      <select value={app.project.displayUnit} onchange={onDisplayUnit}>
         {#each UNIT_OPTIONS as unit (unit)}
           <option value={unit}>{unit}</option>
         {/each}

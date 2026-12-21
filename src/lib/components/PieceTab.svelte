@@ -9,6 +9,19 @@
   } from "../connections";
   import { hasOpenModal, isEditableTarget } from "../shortcuts";
   import ConnectionEditor from "./ConnectionEditor.svelte";
+  import HintSelect from "./HintSelect.svelte";
+  import {
+    ANCHOR_OPTIONS,
+    APEX_MODE_OPTIONS,
+    AXIS_OPTIONS,
+    GRAINLINE_OPTIONS,
+    HINTS,
+    HOLE_JOIN_STYLE_OPTIONS,
+    HOLE_KIND_OPTIONS,
+    JOIN_STYLE_OPTIONS,
+    OFFSET_SIDE_OPTIONS,
+    OPERATION_TYPE_OPTIONS,
+  } from "../hints";
   import * as mut from "../project/mutations";
   import type { EditOptions } from "../state/app.svelte";
   import { cleanNumber, formatLength, roundClean, unitFactor } from "../units";
@@ -31,16 +44,6 @@
   const FIT_MAX_ZOOM = 12;
   const DRAG_EDGE_INSET = 12; // px
   const REVEAL_PAD = 28; // px
-
-  const operationTypes: { value: OperationType; label: string }[] = [
-    { value: "add_notch", label: "Add notch" },
-    { value: "add_dart", label: "Add dart" },
-    { value: "mirror_join", label: "Mirror and join half" },
-    { value: "mirror", label: "Mirror" },
-    { value: "rotate", label: "Rotate" },
-    { value: "translate", label: "Translate" },
-    { value: "rename", label: "Rename" },
-  ];
 
   let stageEl: HTMLDivElement | undefined = $state();
   let previewLayer: HTMLDivElement | undefined = $state();
@@ -104,6 +107,18 @@
   const baseFactor = $derived(unitFactor(app.project.unit));
   const baseUnit = $derived(app.project.unit);
   const displayUnit = $derived(app.project.displayUnit);
+  const operationModeOptions = $derived([
+    {
+      value: "at",
+      label: "fraction 0..1",
+      hint: "Position along the edge as a fraction 0–1 of its stitch length (0 = start, 1 = end).",
+    },
+    {
+      value: "distance",
+      label: `distance in ${baseUnit}`,
+      hint: `Position along the edge as a distance from its start in ${baseUnit}.`,
+    },
+  ]);
   const scale = $derived(view.zoom * baseFactor);
 
   $effect(() => {
@@ -1637,39 +1652,42 @@
         class:primary={addPointMode}
         onclick={toggleAddPointMode}
         disabled={!piece}
-        title="Click empty canvas to add points (P; Esc stops)"
+        data-hint={HINTS.addPoint}
         aria-pressed={addPointMode}
       >
         {addPointMode ? "Adding points…" : "+ Add point"}
       </button>
-      <select bind:value={connectionType} aria-label="Connection type" style="min-width:190px" title="Connection type (T / Shift+T cycles, 1–9 and 0 = Close choose directly)">
-        {#each CONNECTION_TYPES as option (option.value)}
-          <option value={option.value}>{option.label}</option>
-        {/each}
-      </select>
+      <HintSelect
+        value={connectionType}
+        options={CONNECTION_TYPES}
+        ariaLabel="Connection type"
+        buttonHint={HINTS.connectionType}
+        onChange={(value) => (connectionType = value as ConnectionType)}
+        style="min-width:190px"
+      />
       <button
         class="btn"
         class:primary={connectionMode}
         onclick={toggleConnectionMode}
         disabled={!piece}
         aria-pressed={connectionMode}
-        title="Stays active so you can click several target points (C; multi-point curves extend the current connection, Enter finishes it, Esc stops)"
+        data-hint={HINTS.addConnection}
       >
         Add connection
       </button>
       <span class="spacer"></span>
       <div class="row" role="group" aria-label="Canvas zoom">
-        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out (-)" aria-label="Zoom out">−</button>
-        <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in (+)" aria-label="Zoom in">+</button>
-        <button class="btn small" onclick={fitPiece} title="Fit the piece into the canvas (F)" aria-label="Fit piece">Fit</button>
+        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} data-hint={HINTS["Zoom out"]} aria-label="Zoom out">−</button>
+        <button class="btn small" onclick={() => zoomBy(1.25)} data-hint={HINTS["Zoom in"]} aria-label="Zoom in">+</button>
+        <button class="btn small" onclick={fitPiece} data-hint={HINTS["Fit piece"]} aria-label="Fit piece">Fit</button>
       </div>
-      <label class="check small" title="Show the grid (G; independent of snapping)">
+      <label class="check small" data-hint={HINTS.grid}>
         <input type="checkbox" bind:checked={showGrid} /> grid
       </label>
-      <label class="check small" title="Snap point coordinates to the grid (S)">
+      <label class="check small" data-hint={HINTS.snap}>
         <input type="checkbox" bind:checked={snapToGrid} /> snap
       </label>
-      <input class="mono" type="number" min="0.0001" step="0.5" style="width:68px" bind:value={gridStep} aria-label="Grid step" title={`Grid step in ${baseUnit}`} />
+      <input class="mono" type="number" min="0.0001" step="0.5" style="width:68px" bind:value={gridStep} aria-label="Grid step" />
       <span class="muted small">{baseUnit}</span>
     </div>
 
@@ -1854,46 +1872,53 @@
           <div class="section-body">
             <div class="grid2">
               <div class="field">
-                <label for="piece-name">Name (technical)</label>
+                <label for="piece-name" data-hint={HINTS.pieceName}>Name (technical)</label>
                 <input id="piece-name" class="mono" value={piece.name} oninput={(event) => patchPiece({ name: event.currentTarget.value }, "name")} />
               </div>
               <div class="field">
-                <label for="piece-label">Label (on drawing)</label>
+                <label for="piece-label" data-hint={HINTS.pieceLabel}>Label (on drawing)</label>
                 <input id="piece-label" value={piece.label} oninput={(event) => patchPiece({ label: event.currentTarget.value }, "label")} />
               </div>
             </div>
             <div class="grid3 mt">
               <div class="field">
-                <label for="piece-join">Join style</label>
-                <select id="piece-join" value={piece.settings.joinStyle} onchange={(event) => patchSettings({ joinStyle: event.currentTarget.value as PieceDef["settings"]["joinStyle"] }, "joinStyle")}>
-                  <option value="miter">miter</option>
-                  <option value="bevel">bevel</option>
-                  <option value="round">round</option>
-                </select>
+                <label for="piece-join" data-hint={HINTS.joinStyle}>Join style</label>
+                <HintSelect
+                  id="piece-join"
+                  value={piece.settings.joinStyle}
+                  options={JOIN_STYLE_OPTIONS}
+                  ariaLabel="Join style"
+                  buttonHint={HINTS.joinStyle}
+                  onChange={(value) => patchSettings({ joinStyle: value as PieceDef["settings"]["joinStyle"] }, "joinStyle")}
+                />
               </div>
               <div class="field">
-                <label for="piece-miter">Miter limit</label>
+                <label for="piece-miter" data-hint={HINTS.miterLimit}>Miter limit</label>
                 <input id="piece-miter" class="mono" value={piece.settings.miterLimit} oninput={(event) => patchSettings({ miterLimit: event.currentTarget.value }, "miterLimit")} />
               </div>
               <div class="field">
-                <label for="piece-tolerance">Tolerance (mm)</label>
+                <label for="piece-tolerance" data-hint={HINTS.pieceTolerance}>Tolerance (mm)</label>
                 <input id="piece-tolerance" class="mono" value={piece.settings.tolerance} oninput={(event) => patchSettings({ tolerance: event.currentTarget.value }, "tolerance")} />
               </div>
             </div>
             <div class="grid3 mt">
               <div class="field">
-                <label for="piece-offset">Offset side (open pieces)</label>
-                <select id="piece-offset" value={piece.settings.offsetSide} onchange={(event) => patchSettings({ offsetSide: event.currentTarget.value as PieceDef["settings"]["offsetSide"] }, "offsetSide")}>
-                  <option value="left">left</option>
-                  <option value="right">right</option>
-                </select>
+                <label for="piece-offset" data-hint={HINTS.offsetSide}>Offset side (open pieces)</label>
+                <HintSelect
+                  id="piece-offset"
+                  value={piece.settings.offsetSide}
+                  options={OFFSET_SIDE_OPTIONS}
+                  ariaLabel="Offset side"
+                  buttonHint={HINTS.offsetSide}
+                  onChange={(value) => patchSettings({ offsetSide: value as PieceDef["settings"]["offsetSide"] }, "offsetSide")}
+                />
               </div>
               <div class="field">
-                <label for="piece-qty">Qty text</label>
+                <label for="piece-qty" data-hint={HINTS.qtyText}>Qty text</label>
                 <input id="piece-qty" placeholder="e.g. Cut 2x" value={piece.metadata.qty} oninput={(event) => patchMetadata({ qty: event.currentTarget.value }, "qty")} />
               </div>
               <div class="field">
-                <label for="piece-quantity">Quantity (copies)</label>
+                <label for="piece-quantity" data-hint={HINTS.quantity}>Quantity (copies)</label>
                 <input
                   id="piece-quantity"
                   type="number"
@@ -1906,26 +1931,29 @@
             </div>
             <div class="grid3 mt">
               <div class="field">
-                <label for="piece-material">Material</label>
+                <label for="piece-material" data-hint={HINTS.material}>Material</label>
                 <input id="piece-material" value={piece.metadata.material} oninput={(event) => patchMetadata({ material: event.currentTarget.value }, "material")} />
               </div>
               <div class="field">
-                <label for="piece-grainline">Grainline</label>
-                <select id="piece-grainline" value={piece.metadata.grainline} onchange={(event) => patchMetadata({ grainline: event.currentTarget.value as PieceDef["metadata"]["grainline"] }, "grainline", true)}>
-                  <option value="">none</option>
-                  <option value="vertical">vertical</option>
-                  <option value="horizontal">horizontal</option>
-                </select>
+                <label for="piece-grainline" data-hint={HINTS.grainline}>Grainline</label>
+                <HintSelect
+                  id="piece-grainline"
+                  value={piece.metadata.grainline}
+                  options={GRAINLINE_OPTIONS}
+                  ariaLabel="Grainline"
+                  buttonHint={HINTS.grainline}
+                  onChange={(value) => patchMetadata({ grainline: value as PieceDef["metadata"]["grainline"] }, "grainline", true)}
+                />
               </div>
               <div class="field">
-                <span class="field-label">Fold metadata</span>
+                <span class="field-label" data-hint={HINTS.foldMetadata}>Fold metadata</span>
                 <label class="check" style="padding-top:5px">
                   <input type="checkbox" checked={piece.metadata.onFold} onchange={(event) => patchMetadata({ onFold: event.currentTarget.checked }, "onFold", true)} /> cut on fold
                 </label>
               </div>
             </div>
             <div class="field mt">
-              <label for="piece-note">Note</label>
+              <label for="piece-note" data-hint={HINTS.note}>Note</label>
               <input id="piece-note" value={piece.metadata.note} oninput={(event) => patchMetadata({ note: event.currentTarget.value }, "note")} />
             </div>
           </div>
@@ -1965,6 +1993,7 @@
                     class="mono"
                     style="width:58px"
                     aria-label="Point name"
+                    data-hint={HINTS.pointName}
                     value={point.name}
                     oninput={(event) => patchPoint(point.id, { name: event.currentTarget.value }, "name")}
                   />
@@ -1972,7 +2001,7 @@
                   <input
                     class="mono grow"
                     aria-label="Point x expression"
-                    title="Expression; you can reference other points as [name].x / [name].y"
+                    data-hint={HINTS.pointX}
                     placeholder="e.g. [1].x + width"
                     value={point.x}
                     oninput={(event) => patchPoint(point.id, { x: event.currentTarget.value }, "x")}
@@ -1982,7 +2011,7 @@
                   <input
                     class="mono grow"
                     aria-label="Point y expression"
-                    title="Expression; you can reference other points as [name].x / [name].y"
+                    data-hint={HINTS.pointY}
                     placeholder="e.g. [1].y + height"
                     value={point.y}
                     oninput={(event) => patchPoint(point.id, { y: event.currentTarget.value }, "y")}
@@ -2018,7 +2047,7 @@
           <div class="section-body">
             <div class="grid3">
               <div class="field">
-                <label for="start-point">Point</label>
+                <label for="start-point" data-hint={HINTS.Point}>Point</label>
                 <select id="start-point" value={piece.start.pointId ?? ""} onchange={(event) => patchStart({ pointId: event.currentTarget.value || null }, "pointId")}>
                   <option value="">— choose —</option>
                   {#each piece.points as point (point.id)}
@@ -2068,8 +2097,8 @@
           <summary><span class="summary-title">Holes <span class="badge">{piece.holes.length}</span></span></summary>
           <div class="section-body">
             <div class="row wrap mb">
-              <button class="btn small" onclick={() => addHole("polygon")}>+ Polygon hole</button>
-              <button class="btn small" onclick={() => addHole("piece")}>+ Contour hole</button>
+              <button class="btn small" onclick={() => addHole("polygon")} data-hint={HINTS.holeAddPolygon}>+ Polygon hole</button>
+              <button class="btn small" onclick={() => addHole("piece")} data-hint={HINTS.holeAddPiece}>+ Contour hole</button>
             </div>
             {#each piece.holes as hole (hole.id)}
               <div class="card">
@@ -2080,10 +2109,12 @@
                 <div class="grid2">
                   <div class="field">
                     <label>Contour kind</label>
-                    <select value={hole.kind} onchange={(event) => changeHoleKind(hole.id, event.currentTarget.value as "polygon" | "piece")}>
-                      <option value="polygon">Polygon points</option>
-                      <option value="piece">Closed piece definition</option>
-                    </select>
+                    <HintSelect
+                      value={hole.kind}
+                      options={HOLE_KIND_OPTIONS}
+                      ariaLabel="Contour kind"
+                      onChange={(value) => changeHoleKind(hole.id, value as "polygon" | "piece")}
+                    />
                   </div>
                   <div class="field">
                     <label>Label</label>
@@ -2093,16 +2124,16 @@
                 {#if hole.kind === "polygon"}
                   <div class="mt">
                     <div class="row wrap" style="justify-content:space-between">
-                      <span class="muted tiny">Polygon points in {baseUnit} (at least 3)</span>
+                      <span class="muted tiny" data-hint={HINTS["Polygon points"]}>Polygon points in {baseUnit} (at least 3)</span>
                       <button class="btn small" onclick={() => addHolePoint(hole.id)}>+ Point</button>
                     </div>
                     {#each hole.points as hp, pointIndex (hp.id)}
                       <div class="row wrap mt">
                         <span class="muted tiny" style="width:18px">#{pointIndex + 1}</span>
                         <span class="muted">x</span>
-                        <input class="mono grow" value={hp.x} oninput={(event) => patchHolePoint(hole.id, hp.id, { x: event.currentTarget.value }, "x")} />
+                        <input class="mono grow" aria-label="Hole point x" data-hint={HINTS.holePointX} value={hp.x} oninput={(event) => patchHolePoint(hole.id, hp.id, { x: event.currentTarget.value }, "x")} />
                         <span class="muted">y</span>
-                        <input class="mono grow" value={hp.y} oninput={(event) => patchHolePoint(hole.id, hp.id, { y: event.currentTarget.value }, "y")} />
+                        <input class="mono grow" aria-label="Hole point y" data-hint={HINTS.holePointY} value={hp.y} oninput={(event) => patchHolePoint(hole.id, hp.id, { y: event.currentTarget.value }, "y")} />
                         <button class="btn small danger" onclick={() => removeHolePoint(hole.id, hp.id)} title="Remove point">✕</button>
                       </div>
                     {/each}
@@ -2128,12 +2159,12 @@
                   </div>
                   <div class="field">
                     <label>Join style override</label>
-                    <select value={hole.joinStyle} onchange={(event) => patchHole(hole.id, { joinStyle: event.currentTarget.value as HoleDef["joinStyle"] }, "joinStyle")}>
-                      <option value="">inherit</option>
-                      <option value="miter">miter</option>
-                      <option value="bevel">bevel</option>
-                      <option value="round">round</option>
-                    </select>
+                    <HintSelect
+                      value={hole.joinStyle}
+                      options={HOLE_JOIN_STYLE_OPTIONS}
+                      ariaLabel="Join style override"
+                      onChange={(value) => patchHole(hole.id, { joinStyle: value as HoleDef["joinStyle"] }, "joinStyle")}
+                    />
                   </div>
                 </div>
                 <div class="field mt">
@@ -2149,11 +2180,14 @@
           <summary><span class="summary-title">Post-build operations <span class="badge">{piece.operations.length}</span></span></summary>
           <div class="section-body">
             <div class="row wrap mb">
-              <select bind:value={newOperationType} style="width:165px">
-                {#each operationTypes as option (option.value)}
-                  <option value={option.value}>{option.label}</option>
-                {/each}
-              </select>
+              <HintSelect
+                value={newOperationType}
+                options={OPERATION_TYPE_OPTIONS}
+                ariaLabel="New operation type"
+                buttonHint={HINTS["New operation type"]}
+                onChange={(value) => (newOperationType = value as OperationType)}
+                style="width:165px"
+              />
               <button class="btn small" onclick={addOperation}>+ Add operation</button>
             </div>
             <div class="muted small mb">Operations run in this order after the outline is built; edge numbers refer to the built edge list.</div>
@@ -2169,11 +2203,12 @@
                 </div>
                 <div class="field">
                   <label>Type</label>
-                  <select value={operation.type} onchange={(event) => changeOperationType(operation.id, event.currentTarget.value as OperationType)}>
-                    {#each operationTypes as option (option.value)}
-                      <option value={option.value}>{option.label}</option>
-                    {/each}
-                  </select>
+                  <HintSelect
+                    value={operation.type}
+                    options={OPERATION_TYPE_OPTIONS}
+                    ariaLabel="Operation type"
+                    onChange={(value) => changeOperationType(operation.id, value as OperationType)}
+                  />
                 </div>
                 {#if operation.type === "add_notch"}
                   <div class="grid2 mt">
@@ -2187,10 +2222,12 @@
                     </div>
                     <div class="field">
                       <label>Position mode</label>
-                      <select value={operation.mode} onchange={(event) => patchOperation(operation.id, { mode: event.currentTarget.value }, "mode")}>
-                        <option value="at">fraction 0..1</option>
-                        <option value="distance">distance in {baseUnit}</option>
-                      </select>
+                      <HintSelect
+                        value={operation.mode}
+                        options={operationModeOptions}
+                        ariaLabel="Position mode"
+                        onChange={(value) => patchOperation(operation.id, { mode: value }, "mode")}
+                      />
                     </div>
                   </div>
                   <div class="grid2 mt">
@@ -2215,10 +2252,12 @@
                     </div>
                     <div class="field">
                       <label>Position mode</label>
-                      <select value={operation.mode} onchange={(event) => patchOperation(operation.id, { mode: event.currentTarget.value }, "mode")}>
-                        <option value="at">fraction 0..1</option>
-                        <option value="distance">distance in {baseUnit}</option>
-                      </select>
+                      <HintSelect
+                        value={operation.mode}
+                        options={operationModeOptions}
+                        ariaLabel="Position mode"
+                        onChange={(value) => patchOperation(operation.id, { mode: value }, "mode")}
+                      />
                     </div>
                   </div>
                   <div class="grid3 mt">
@@ -2238,10 +2277,12 @@
                   <div class="grid3 mt">
                     <div class="field">
                       <label>Apex mode</label>
-                      <select value={operation.apexMode} onchange={(event) => patchOperation(operation.id, { apexMode: event.currentTarget.value }, "apexMode")}>
-                        <option value="depth">depth</option>
-                        <option value="apex">apex coordinates</option>
-                      </select>
+                      <HintSelect
+                        value={operation.apexMode}
+                        options={APEX_MODE_OPTIONS}
+                        ariaLabel="Apex mode"
+                        onChange={(value) => patchOperation(operation.id, { apexMode: value }, "apexMode")}
+                      />
                     </div>
                     {#if operation.apexMode === "depth"}
                       <div class="field">
@@ -2263,10 +2304,12 @@
                   <div class="grid2 mt">
                     <div class="field">
                       <label>Axis</label>
-                      <select value={operation.axis} onchange={(event) => patchOperation(operation.id, { axis: event.currentTarget.value }, "axis")}>
-                        <option value="x">x (vertical line x = at)</option>
-                        <option value="y">y (horizontal line y = at)</option>
-                      </select>
+                      <HintSelect
+                        value={operation.axis}
+                        options={AXIS_OPTIONS}
+                        ariaLabel="Axis"
+                        onChange={(value) => patchOperation(operation.id, { axis: value }, "axis")}
+                      />
                     </div>
                     <div class="field">
                       <label>At ({baseUnit})</label>
@@ -2326,8 +2369,8 @@
             {#each piece.annotations as annotation (annotation.id)}
               <div class="card">
                 <div class="row wrap">
-                  <input class="grow" placeholder="text" value={annotation.text} oninput={(event) => patchAnnotation(annotation.id, { text: event.currentTarget.value }, "text")} />
-                  <input type="color" style="width:34px; padding:1px" value={annotation.color} oninput={(event) => patchAnnotation(annotation.id, { color: event.currentTarget.value }, "color")} title="Text color" />
+                  <input class="grow" aria-label="Annotation text" data-hint={HINTS.annotationText} placeholder="text" value={annotation.text} oninput={(event) => patchAnnotation(annotation.id, { text: event.currentTarget.value }, "text")} />
+                  <input type="color" style="width:34px; padding:1px" aria-label="Annotation color" data-hint={HINTS.annotationColor} value={annotation.color} oninput={(event) => patchAnnotation(annotation.id, { color: event.currentTarget.value }, "color")} />
                   <button class="btn small danger" onclick={() => removeAnnotation(annotation.id)} title="Remove annotation">✕</button>
                 </div>
                 <div class="grid3 mt">
@@ -2351,11 +2394,12 @@
                   </div>
                   <div class="field">
                     <label>Anchor</label>
-                    <select value={annotation.anchor} onchange={(event) => patchAnnotation(annotation.id, { anchor: event.currentTarget.value }, "anchor")}>
-                      <option value="start">start</option>
-                      <option value="middle">middle</option>
-                      <option value="end">end</option>
-                    </select>
+                    <HintSelect
+                      value={annotation.anchor}
+                      options={ANCHOR_OPTIONS}
+                      ariaLabel="Anchor"
+                      onChange={(value) => patchAnnotation(annotation.id, { anchor: value }, "anchor")}
+                    />
                   </div>
                 </div>
               </div>

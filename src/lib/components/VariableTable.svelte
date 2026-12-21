@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { VariableDef } from "../project/types";
+  import { HINTS } from "../hints";
 
   let {
     variables,
@@ -25,6 +26,7 @@
         style="width:88px"
         placeholder="name"
         aria-label="Variable name"
+        data-hint={HINTS["Variable name"]}
         value={variable.name}
         oninput={(event) => onPatch(variable.id, { name: event.currentTarget.value })}
       />
@@ -33,6 +35,7 @@
         class="mono grow"
         placeholder="expression"
         aria-label="Variable expression"
+        data-hint={HINTS["Variable expression"]}
         value={variable.expression}
         oninput={(event) => onPatch(variable.id, { expression: event.currentTarget.value })}
       />

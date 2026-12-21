@@ -43,12 +43,12 @@ async function buildRectanglePiece(page: Page): Promise<void> {
   await addRectanglePoints(page);
   const points = section(page, "Points");
   await page.locator("#start-point").selectOption({ label: "1" });
-  await page.getByLabel("Connection type").selectOption("line");
+  await chooseConnectionType(page, "line");
   await page.getByRole("button", { name: "Add connection", exact: true }).click();
   for (const index of [1, 2, 3]) {
     await points.getByRole("button", { name: "Use as target" }).nth(index).click();
   }
-  await page.getByLabel("Connection type").selectOption("close");
+  await chooseConnectionType(page, "close");
   await points.getByRole("button", { name: "Close here" }).first().click();
   await expect(pieceBadge(page)).toHaveText("valid");
   await expect(page.locator(".error-box")).toHaveCount(0);
@@ -66,6 +66,20 @@ async function centerOf(locator: Locator): Promise<{ x: number; y: number; width
   const box = await locator.boundingBox();
   if (!box) throw new Error("Element has no bounding box");
   return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: box.width, height: box.height };
+}
+
+function connectionTypeButton(page: Page): Locator {
+  return page.locator('.toolbar-row button.hint-select-button[aria-label="Connection type"]');
+}
+
+async function chooseConnectionType(page: Page, value: string): Promise<void> {
+  await connectionTypeButton(page).click();
+  await page.locator(`.hint-select-option[data-value="${value}"]`).click();
+}
+
+async function chooseHintSelect(scope: Locator, label: string, value: string): Promise<void> {
+  await scope.getByRole("button", { name: label, exact: true }).click();
+  await scope.locator(`.hint-select-option[data-value="${value}"]`).click();
 }
 
 async function stubSavePicker(page: Page): Promise<void> {
@@ -210,7 +224,7 @@ test("piece canvas: grid, stable view, pan/zoom, fixed-size points, drag clamp, 
   // Adding connections must not move, zoom or refit the canvas.
   const points = section(page, "Points");
   await page.locator("#start-point").selectOption({ label: "1" });
-  await page.getByLabel("Connection type").selectOption("line");
+  await chooseConnectionType(page, "line");
   const addConnection = page.getByRole("button", { name: "Add connection", exact: true });
   await addConnection.click();
   await expect(addConnection).toHaveAttribute("aria-pressed", "true");
@@ -225,7 +239,7 @@ test("piece canvas: grid, stable view, pan/zoom, fixed-size points, drag clamp, 
   expect(Math.abs(bNow.x - bBefore.x)).toBeLessThan(0.75);
   expect(Math.abs(bNow.y - bBefore.y)).toBeLessThan(0.75);
 
-  await page.getByLabel("Connection type").selectOption("close");
+  await chooseConnectionType(page, "close");
   await expect(addConnection).toHaveAttribute("aria-pressed", "true");
   await points.getByRole("button", { name: "Close here" }).first().click();
   await expect(pieceBadge(page)).toHaveText("valid");
@@ -346,7 +360,7 @@ test("piece points: start/last/active colours, cursor icons, arrow keys and glob
   // stays active so several targets can be clicked in a row.
   await page.locator("#start-point").selectOption({ label: "1" });
   await expect.poll(() => fillOf(0)).toBe("rgb(31, 111, 92)");
-  await page.getByLabel("Connection type").selectOption("line");
+  await chooseConnectionType(page, "line");
   await page.getByRole("button", { name: "Add connection", exact: true }).click();
   await points.getByRole("button", { name: "Use as target" }).nth(1).click();
   await expect.poll(() => fillOf(1)).toBe("rgb(245, 158, 11)");
@@ -574,7 +588,7 @@ test("piece connection mode is sticky, survives type changes and Escape stops mo
   await expect(page.getByRole("button", { name: "+ Add point" })).toHaveAttribute("aria-pressed", "false");
 
   await page.locator("#start-point").selectOption({ label: "1" });
-  await page.getByLabel("Connection type").selectOption("line");
+  await chooseConnectionType(page, "line");
   const addConnection = page.getByRole("button", { name: "Add connection", exact: true });
   await addConnection.click();
   await expect(addConnection).toHaveAttribute("aria-pressed", "true");
@@ -587,10 +601,10 @@ test("piece connection mode is sticky, survives type changes and Escape stops mo
   await expect(addConnection).toHaveAttribute("aria-pressed", "true");
 
   // Changing the connection type does not cancel the mode.
-  await page.getByLabel("Connection type").selectOption("close");
+  await chooseConnectionType(page, "close");
   await expect(addConnection).toHaveAttribute("aria-pressed", "true");
   await expect(points.getByRole("button", { name: "Close here" }).first()).toBeVisible();
-  await page.getByLabel("Connection type").selectOption("line");
+  await chooseConnectionType(page, "line");
 
   // Empty canvas creates a new point plus its connection while the mode stays active.
   await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.5);
@@ -605,7 +619,7 @@ test("piece connection mode is sticky, survives type changes and Escape stops mo
   await page.mouse.click(cBox.x + cBox.width / 2, cBox.y + cBox.height / 2);
   await page.mouse.click(dBox.x + dBox.width / 2, dBox.y + dBox.height / 2);
   await expect(connections.locator(".card")).toHaveCount(4);
-  await page.getByLabel("Connection type").selectOption("close");
+  await chooseConnectionType(page, "close");
   await expect(addConnection).toHaveAttribute("aria-pressed", "true");
   const aBox = await handles.nth(0).boundingBox();
   if (!aBox) throw new Error("Point A handle missing");
@@ -978,12 +992,12 @@ test("piece point numbering, connection titles and double-click connection edito
 
   const connections = section(page, "Connections");
   await page.locator("#start-point").selectOption({ label: "1" });
-  await page.getByLabel("Connection type").selectOption("line");
+  await chooseConnectionType(page, "line");
   await page.getByRole("button", { name: "Add connection", exact: true }).click();
   for (const index of [1, 2, 3]) {
     await points.getByRole("button", { name: "Use as target" }).nth(index).click();
   }
-  await page.getByLabel("Connection type").selectOption("close");
+  await chooseConnectionType(page, "close");
   await points.getByRole("button", { name: "Close here" }).first().click();
   await page.keyboard.press("Escape");
   await expect(pieceBadge(page)).toHaveText("valid");
@@ -1004,7 +1018,7 @@ test("piece point numbering, connection titles and double-click connection edito
   await expect(dialog.locator(".modal-head h2")).toHaveText("#1 A · line → 2");
 
   // Editing in the dialog updates the connection live.
-  await dialog.locator("select").first().selectOption("parabola");
+  await chooseHintSelect(dialog, "Connection type", "parabola");
   await expect(dialog.locator(".modal-head h2")).toHaveText("#1 A · parabola → 2");
   await expect(connections.locator(".card-title").first()).toHaveText("#1 A · parabola → 2");
 
@@ -1076,29 +1090,29 @@ test("keyboard shortcuts, shortcut help modal and input guards", async ({ page }
 
   await addRectanglePoints(page);
   await page.locator("#start-point").selectOption({ label: "1" });
-  const typeSelect = page.getByLabel("Connection type");
-  await expect(typeSelect).toHaveValue("line");
+  const typeSelect = connectionTypeButton(page);
+  await expect(typeSelect).toHaveAttribute("data-value", "line");
   await page.keyboard.press("t");
-  await expect(typeSelect).toHaveValue("parabola");
+  await expect(typeSelect).toHaveAttribute("data-value", "parabola");
   await page.keyboard.press("Shift+t");
-  await expect(typeSelect).toHaveValue("line");
+  await expect(typeSelect).toHaveAttribute("data-value", "line");
   await page.keyboard.press("4");
-  await expect(typeSelect).toHaveValue("tangent_arc");
+  await expect(typeSelect).toHaveAttribute("data-value", "tangent_arc");
   await page.keyboard.press("1");
-  await expect(typeSelect).toHaveValue("line");
+  await expect(typeSelect).toHaveAttribute("data-value", "line");
   // Czech layouts produce the digit with Shift held; the physical Digit code must still work.
   await page.evaluate(() => {
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "3", code: "Digit3", shiftKey: true, bubbles: true, cancelable: true }),
     );
   });
-  await expect(typeSelect).toHaveValue("catenary");
+  await expect(typeSelect).toHaveAttribute("data-value", "catenary");
   await page.evaluate(() => {
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "1", code: "Digit1", shiftKey: true, bubbles: true, cancelable: true }),
     );
   });
-  await expect(typeSelect).toHaveValue("line");
+  await expect(typeSelect).toHaveAttribute("data-value", "line");
   await page.keyboard.press("c");
   const addConnection = page.getByRole("button", { name: "Add connection", exact: true });
   await expect(addConnection).toHaveAttribute("aria-pressed", "true");
@@ -1413,7 +1427,7 @@ test("piece spline keeps multiple clicked points in one connection and edits way
   const connections = section(page, "Connections");
   const handles = page.locator("svg.overlay g.point-handle");
   await page.locator("#start-point").selectOption({ label: "1" });
-  await page.getByLabel("Connection type").selectOption("spline");
+  await chooseConnectionType(page, "spline");
   await page.getByRole("button", { name: "Add connection", exact: true }).click();
   for (const index of [1, 2, 3]) {
     const box = await handles.nth(index).boundingBox();
@@ -1425,7 +1439,7 @@ test("piece spline keeps multiple clicked points in one connection and edits way
   await expect(connections.locator(".card").first()).toContainText("2 → 3 → 4");
   // Enter finishes the current curve while staying in connection mode.
   await page.keyboard.press("Enter");
-  await page.getByLabel("Connection type").selectOption("close");
+  await chooseConnectionType(page, "close");
   const startBox = await handles.nth(0).boundingBox();
   if (!startBox) throw new Error("Start handle missing");
   await page.mouse.click(startBox.x + startBox.width / 2, startBox.y + startBox.height / 2);
@@ -1456,7 +1470,7 @@ test("piece polyline uses rounded internal bends and remains one connection", as
   const connections = section(page, "Connections");
   const handles = page.locator("svg.overlay g.point-handle");
   await page.locator("#start-point").selectOption({ label: "1" });
-  await page.getByLabel("Connection type").selectOption("polyline");
+  await chooseConnectionType(page, "polyline");
   await page.getByRole("button", { name: "Add connection", exact: true }).click();
   for (const index of [1, 2, 3]) {
     const box = await handles.nth(index).boundingBox();
@@ -1471,7 +1485,7 @@ test("piece polyline uses rounded internal bends and remains one connection", as
   await bendRadius.fill("2");
   await expect(bendRadius).toHaveValue("2");
   await page.keyboard.press("Enter");
-  await page.getByLabel("Connection type").selectOption("close");
+  await chooseConnectionType(page, "close");
   const startBox = await handles.nth(0).boundingBox();
   if (!startBox) throw new Error("Start handle missing");
   await page.mouse.click(startBox.x + startBox.width / 2, startBox.y + startBox.height / 2);
@@ -1486,7 +1500,7 @@ test("piece arc3 accumulates exactly two waypoints and arc uses an auto or expli
   const connections = section(page, "Connections");
   const handles = page.locator("svg.overlay g.point-handle");
   await page.locator("#start-point").selectOption({ label: "1" });
-  await page.getByLabel("Connection type").selectOption("arc3");
+  await chooseConnectionType(page, "arc3");
   await page.getByRole("button", { name: "Add connection", exact: true }).click();
   const clickHandle = async (index: number) => {
     const box = await handles.nth(index).boundingBox();
@@ -1511,12 +1525,12 @@ test("piece arc3 accumulates exactly two waypoints and arc uses an auto or expli
   await page.locator("aside.panel").first().getByRole("button", { name: "+ New", exact: true }).click();
   await addRectanglePoints(page);
   await page.locator("#start-point").selectOption({ label: "1" });
-  await page.getByLabel("Connection type").selectOption("arc");
+  await chooseConnectionType(page, "arc");
   await page.getByRole("button", { name: "Add connection", exact: true }).click();
   await clickHandle(1);
   await clickHandle(2);
   await clickHandle(3);
-  await page.getByLabel("Connection type").selectOption("close");
+  await chooseConnectionType(page, "close");
   await clickHandle(0);
   await expect(connections.locator(".card-title")).toHaveText([
     "#1 A · arc → 2",
@@ -1539,8 +1553,107 @@ test("piece arc3 accumulates exactly two waypoints and arc uses an auto or expli
   await expect(page.locator(".error-box")).toHaveCount(0);
   // Explicit radius and side are accepted.
   await arcRadius.fill("20");
-  await firstCard.locator("select").nth(2).selectOption("right");
+  await chooseHintSelect(firstCard, "Arc side", "right");
   await expect(pieceBadge(page)).toHaveText("valid");
+});
+
+test("settings, connection parameters and dropdown options show delayed hints", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  const tooltip = page.locator(".hint-tooltip");
+
+  // Hovering a settings label shows its hint after the hover delay.
+  const joinLabel = page.locator('label[for="piece-join"]');
+  await joinLabel.hover();
+  await expect(tooltip).toBeHidden();
+  await page.waitForTimeout(650);
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText("How sharp corners");
+
+  // Moving away hides it immediately.
+  await page.mouse.move(5, 5);
+  await expect(tooltip).toBeHidden();
+
+  // Hovering the associated input shows the same field hint.
+  const miterInput = page.locator("#piece-miter");
+  await miterInput.hover();
+  await page.waitForTimeout(650);
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText("Maximum miter length");
+
+  // Escape dismisses the hint.
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toBeHidden();
+
+  // Keyboard focus also reveals the hint (with a shorter delay).
+  await page.locator("#piece-name").focus();
+  await expect(tooltip).toBeVisible({ timeout: 1500 });
+  await expect(tooltip).toContainText("Internal technical name");
+  await page.locator("#piece-name").blur();
+  await expect(tooltip).toBeHidden();
+
+  // A connection parameter label has its own hint.
+  const connections = section(page, "Connections");
+  const allowanceLabel = connections.locator(".card").first().locator("label").filter({ hasText: /^Allowance \(/ });
+  await allowanceLabel.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await allowanceLabel.hover();
+  await page.waitForTimeout(650);
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText("Seam allowance outside the stitch line");
+  await page.mouse.move(5, 5);
+  await expect(tooltip).toBeHidden();
+
+  // Hovering an option in the connection type dropdown shows that type's hint.
+  await connectionTypeButton(page).click();
+  const splineOption = page.locator('.hint-select-option[data-value="spline"]');
+  await splineOption.hover();
+  await page.waitForTimeout(650);
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText("Smooth Catmull-Rom spline");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".hint-select-menu")).toHaveCount(0);
+  await expect(tooltip).toBeHidden();
+
+  // Selecting an option works and the hint is available in dark theme too.
+  await page.getByRole("button", { name: "Dark theme" }).click();
+  const card = section(page, "Connections").locator(".card").first();
+  await chooseHintSelect(card, "Connection type", "parabola");
+  await expect(card.locator('button[aria-label="Connection type"]')).toHaveAttribute("data-value", "parabola");
+  const sagLabel = card.locator("label", { hasText: "Sag" });
+  await sagLabel.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await sagLabel.hover();
+  await page.waitForTimeout(650);
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText("Curvature depth at the middle");
+  await expect(tooltip).toHaveCSS("color", "rgb(16, 23, 19)");
+});
+
+test("sheet and fabric settings show hints on hover", async ({ page }) => {
+  await openApp(page);
+  const tooltip = page.locator(".hint-tooltip");
+  await page.getByRole("button", { name: /^Sheet/ }).click();
+  const marginLabel = page.locator("label").filter({ hasText: /^Margin \(/ });
+  await marginLabel.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await marginLabel.hover();
+  await page.waitForTimeout(650);
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText("Empty border around the sheet content");
+  await page.mouse.move(5, 5);
+  await expect(tooltip).toBeHidden();
+
+  await page.getByRole("button", { name: /^Fabric rolls/ }).click();
+  const widthLabel = page.locator('label[for="roll-width"]');
+  await widthLabel.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await widthLabel.hover();
+  await page.waitForTimeout(650);
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText("Usable width of the fabric roll");
+  await page.mouse.move(5, 5);
+  await expect(tooltip).toBeHidden();
 });
 
 test("piece preview text and lines keep constant screen size across zoom", async ({ page }) => {

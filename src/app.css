@@ -1409,3 +1409,118 @@ kbd {
   text-align: center;
   white-space: nowrap;
 }
+
+.hint-tooltip {
+  position: fixed;
+  z-index: 200;
+  max-width: 340px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: #1d2a24;
+  color: #f7faf8;
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+:root[data-theme="dark"] .hint-tooltip {
+  background: #e6efe9;
+  color: #101713;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.hint-select {
+  position: relative;
+  display: inline-block;
+  min-width: 180px;
+}
+
+.field .hint-select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.hint-select-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--input-bg);
+  color: var(--ink);
+  padding: 5px 7px;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hint-select-button:hover {
+  border-color: var(--line-strong);
+}
+
+.hint-select-button:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.hint-select-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hint-select-caret {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.hint-select-menu {
+  position: fixed;
+  z-index: 150;
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hint-select-option {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  padding: 5px 8px;
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.hint-select-option:hover,
+.hint-select-option:focus-visible {
+  outline: none;
+  background: var(--accent-soft);
+}
+
+.hint-select-option.selected {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 650;
+}

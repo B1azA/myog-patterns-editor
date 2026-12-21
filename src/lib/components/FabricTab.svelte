@@ -2,6 +2,7 @@
   import { app } from "../state/app.svelte";
   import { errorText } from "../engine/client";
   import { hasOpenModal, isEditableTarget } from "../shortcuts";
+  import { HINTS } from "../hints";
   import * as mut from "../project/mutations";
   import { buildScreenGrid, clampValue } from "../canvas/grid";
   import { buildRotationGhostShape } from "../canvas/shape";
@@ -1180,26 +1181,26 @@
           </div>
         </div>
         <div class="grid2 mt">
-          <label class="check small" title="Allow automatic layout to rotate pieces by 90 degrees">
+          <label class="check small" data-hint={HINTS["allow 90° rotation"]}>
             <input type="checkbox" checked={roll.allowRotation} onchange={(event) => patchRoll({ allowRotation: event.currentTarget.checked }, "allowRotation", true)} /> allow 90° rotation
           </label>
-          <label class="check small" title="Automatic layout never rotates pieces that have a grainline set; manual rotation shows a warning">
+          <label class="check small" data-hint={HINTS["grainline lock"]}>
             <input type="checkbox" checked={roll.lockGrainline} onchange={(event) => patchRoll({ lockGrainline: event.currentTarget.checked }, "lockGrainline", true)} /> grainline lock
           </label>
         </div>
 
         <details class="section mt">
-          <summary><span class="summary-title">Pieces to use in auto layout</span></summary>
+          <summary data-hint={HINTS.rollInclude}><span class="summary-title">Pieces to use in auto layout</span></summary>
           <div class="section-body">
             <div class="row wrap mb">
-              <button class="btn small" onclick={includeAll} disabled={roll.includePieceIds === null}>Use all pieces</button>
+              <button class="btn small" onclick={includeAll} disabled={roll.includePieceIds === null} data-hint={HINTS.rollUseAll}>Use all pieces</button>
               <span class="muted tiny">{roll.includePieceIds === null ? "all definitions are included" : `${roll.includePieceIds.length} selected`}</span>
             </div>
             {#if app.project.pieces.length === 0}
               <div class="muted small">No pieces exist yet.</div>
             {/if}
             {#each app.project.pieces as piece (piece.id)}
-              <label class="check small" style="display:flex; margin-bottom:4px">
+              <label class="check small" style="display:flex; margin-bottom:4px" data-hint={HINTS.rollIncludePiece}>
                 <input type="checkbox" checked={includeChecked(piece.id)} onchange={(event) => toggleInclude(piece.id, event.currentTarget.checked)} />
                 {piece.label || piece.name} <span class="muted">({piece.name} · qty {piece.metadata.quantity})</span>
               </label>
@@ -1209,7 +1210,7 @@
         </details>
 
         <div class="row wrap mt">
-          <button class="btn primary" onclick={autoLayout} disabled={autoBusy} title="Pack selected pieces on this roll (A); replaces current placements (undo restores them)">
+          <button class="btn primary" onclick={autoLayout} disabled={autoBusy} data-hint={HINTS.autoLayout}>
             {#if autoBusy}Laying out…{:else}Auto layout{/if}
           </button>
           {#if roll.placements.length > 0}
@@ -1219,6 +1220,7 @@
         <div class="row wrap mt">
           <select
             aria-label="Add piece to roll"
+            data-hint={HINTS.rollAddPiece}
             value=""
             onchange={(event) => {
               const value = event.currentTarget.value;
@@ -1242,17 +1244,17 @@
       <span class="small muted">Drag pieces to move them. X is clamped to the roll width and Y starts at 0; edit rotation and Y numerically on the right.</span>
       <span class="spacer"></span>
       <div class="row" role="group" aria-label="Canvas zoom">
-        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out (-)" aria-label="Zoom out">−</button>
-        <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in (+)" aria-label="Zoom in">+</button>
-        <button class="btn small" onclick={fitRollView} title="Fit the roll into the canvas (F)" aria-label="Fit roll">Fit</button>
+        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} data-hint={HINTS["Zoom out"]} aria-label="Zoom out">−</button>
+        <button class="btn small" onclick={() => zoomBy(1.25)} data-hint={HINTS["Zoom in"]} aria-label="Zoom in">+</button>
+        <button class="btn small" onclick={fitRollView} data-hint={HINTS["Fit roll"]} aria-label="Fit roll">Fit</button>
       </div>
-      <label class="check small" title="Show the grid (G; independent of snapping)">
+      <label class="check small" data-hint={HINTS.grid}>
         <input type="checkbox" bind:checked={showGrid} /> grid
       </label>
-      <label class="check small" title="Snap coordinates to the grid (S)">
+      <label class="check small" data-hint={HINTS.snap}>
         <input type="checkbox" bind:checked={snapToGrid} /> snap
       </label>
-      <input class="mono" type="number" min="0.0001" step="0.5" style="width:68px" bind:value={gridStep} aria-label="Grid step" title={`Grid step in ${baseUnit}`} />
+      <input class="mono" type="number" min="0.0001" step="0.5" style="width:68px" bind:value={gridStep} aria-label="Grid step" />
       <span class="muted small">{baseUnit}</span>
     </div>
     <div class="canvas-panel plain">
@@ -1597,7 +1599,7 @@
 
       <div class="card">
         <div class="card-title mb">Export roll preview</div>
-        <button class="btn primary" onclick={exportRoll} disabled={!canExport}>
+        <button class="btn primary" onclick={exportRoll} disabled={!canExport} data-hint={HINTS.exportRoll}>
           {#if exportBusy}Exporting…{:else}Download SVG{/if}
         </button>
         {#if currentEval && !currentEval.empty && !canExport && currentEval.valid && rollErrors.length === 0}

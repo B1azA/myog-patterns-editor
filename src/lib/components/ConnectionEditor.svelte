@@ -1,6 +1,8 @@
 <script lang="ts">
   import { CONNECTION_TYPES, connectionTargetIds, connectionTitle } from "../connections";
   import { isMultiPointConnection } from "../project/mutations";
+  import HintSelect from "./HintSelect.svelte";
+  import { ARC_SIDE_OPTIONS, HINTS, NOTCH_MODE_OPTIONS } from "../hints";
   import type { ConnectionDef, ConnectionType, PieceDef } from "../project/types";
 
   let {
@@ -90,12 +92,14 @@
   {/if}
   <div class="grid2">
     <div class="field">
-      <label>Type</label>
-      <select value={connection.type} onchange={(event) => onChangeType(connection.id, event.currentTarget.value as ConnectionType)}>
-        {#each CONNECTION_TYPES as option (option.value)}
-          <option value={option.value}>{option.label}</option>
-        {/each}
-      </select>
+      <label data-hint={HINTS.connectionType}>Type</label>
+      <HintSelect
+        value={connection.type}
+        options={CONNECTION_TYPES}
+        ariaLabel="Connection type"
+        buttonHint={HINTS.connectionType}
+        onChange={(value) => onChangeType(connection.id, value as ConnectionType)}
+      />
     </div>
     {#if connection.type === "close"}
       <div class="field">
@@ -155,6 +159,7 @@
       {#if targets.length < maxTargets && availableTargets.length > 0}
         <select
           aria-label="Add target point"
+          data-hint={HINTS.targetPoints}
           value=""
           onchange={(event) => {
             const value = event.currentTarget.value;
@@ -219,17 +224,17 @@
     <div class="grid2 mt">
       <div class="field">
         <label>Arc side</label>
-        <select
+        <HintSelect
           value={connection.arcSide ?? "left"}
-          onchange={(event) => onPatch(connection.id, { arcSide: event.currentTarget.value as "left" | "right" }, "arcSide")}
-        >
-          <option value="left">Left of travel</option>
-          <option value="right">Right of travel</option>
-        </select>
+          options={ARC_SIDE_OPTIONS}
+          ariaLabel="Arc side"
+          buttonHint={HINTS["Arc side"]}
+          onChange={(value) => onPatch(connection.id, { arcSide: value as "left" | "right" }, "arcSide")}
+        />
       </div>
       <div class="field">
         <span class="field-label">Large arc (&gt; 180°)</span>
-        <label class="check" style="padding-top:5px">
+        <label class="check" style="padding-top:5px" data-hint={HINTS.useMajorArc}>
           <input
             type="checkbox"
             checked={connection.arcLarge ?? false}
@@ -252,38 +257,43 @@
       </div>
       <div class="field">
         <span class="field-label">Fold edge</span>
-        <label class="check" style="padding-top:5px">
+        <label class="check" style="padding-top:5px" data-hint={HINTS["cut on fold edge"]}>
           <input type="checkbox" checked={connection.fold} onchange={(event) => onPatch(connection.id, { fold: event.currentTarget.checked }, "fold")} /> cut on fold edge
         </label>
       </div>
     </div>
   {:else}
     <div class="mt">
-      <label class="check small">
+      <label class="check small" data-hint={HINTS["fold edge"]}>
         <input type="checkbox" checked={connection.fold} onchange={(event) => onPatch(connection.id, { fold: event.currentTarget.checked }, "fold")} /> fold edge
       </label>
     </div>
   {/if}
   <div class="divider" style="margin:8px 0"></div>
   <div class="row wrap" style="justify-content:space-between">
-    <span class="muted tiny">Notches on this edge</span>
+    <span class="muted tiny" data-hint={HINTS["Notches on this edge"]}>Notches on this edge</span>
     <button class="btn small" onclick={() => onAddNotch(connection.id)}>+ Notch</button>
   </div>
   {#each connection.notches as notch (notch.id)}
     <div class="row wrap mt">
-      <select style="width:96px" value={notch.mode} onchange={(event) => onPatchNotch(connection.id, notch.id, { mode: event.currentTarget.value as "at" | "distance" }, "mode")}>
-        <option value="at">fraction</option>
-        <option value="distance">distance</option>
-      </select>
+      <HintSelect
+        value={notch.mode}
+        options={NOTCH_MODE_OPTIONS}
+        ariaLabel="Notch mode"
+        buttonHint={HINTS.notchMode}
+        onChange={(value) => onPatchNotch(connection.id, notch.id, { mode: value as "at" | "distance" }, "mode")}
+        style="width:100px"
+      />
       <input
         class="mono"
+        aria-label="Notch value"
+        data-hint={notch.mode === "at" ? HINTS.notchValueAt : HINTS.notchValueDistance}
         style="width:72px"
-        title={notch.mode === "at" ? "Fraction 0..1 along the edge" : `Distance in ${baseUnit}`}
         value={notch.value}
         oninput={(event) => onPatchNotch(connection.id, notch.id, { value: event.currentTarget.value }, "value")}
       />
       <span class="muted tiny">{notch.mode === "at" ? "0..1" : baseUnit}</span>
-      <input class="grow" placeholder="label" value={notch.label} oninput={(event) => onPatchNotch(connection.id, notch.id, { label: event.currentTarget.value }, "label")} />
+      <input class="grow" aria-label="Notch label" data-hint={HINTS.notchLabel} placeholder="label" value={notch.label} oninput={(event) => onPatchNotch(connection.id, notch.id, { label: event.currentTarget.value }, "label")} />
       <button class="btn small danger" onclick={() => onRemoveNotch(connection.id, notch.id)} title="Remove notch">✕</button>
     </div>
   {/each}
