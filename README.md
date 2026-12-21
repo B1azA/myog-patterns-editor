@@ -26,24 +26,29 @@ backend: hosting is plain static files, suitable for GitHub Pages.
   further); typed Piece point coordinates automatically pan/zoom so the point
   stays visible. Point handles keep constant screen size, and start, last
   connection target, selected and actively dragged points are colour-coded.
-  Invalid pieces show a live schematic of the current points/connections
-  instead of a stale preview.
+  Dragging and arrow nudges move a red/blue ghost immediately and commit after
+  release (or a short pause for nudges), keeping one undo step per gesture;
+  `Esc` cancels an uncommitted gesture. “Add point” and “Add connection” are
+  sticky toggles (connection type can be changed mid-mode) and `Esc` also
+  leaves them. Invalid pieces show a live schematic of the current
+  points/connections instead of a stale preview.
 - **Live preview**: stitch line (dashed red), cut line (black), holes, notches,
   darts, edge labels and annotations are rendered by the real library. Errors
   appear as a non-resizing notice over the canvas while the piece stays
   editable.
 - **Sheet**: manually place instances of piece definitions, drag them on the
-  sheet or enter exact X/Y/rotation/mirror values, snap to grid and to the
-  bounding-box edges/centres of other pieces, rotate with a handle (15° snap,
-  hold Shift for free rotation), see envelope-overlap warnings and occupied-area
-  statistics. Export SVG, DXF, overview CSV/JSON and tiled print pages with
+  sheet or enter exact X/Y/rotation/mirror values (negative X/Y are allowed and
+  grow the sheet in all directions around a fixed logical origin), snap to
+  grid and to the bounding-box edges/centres of other pieces, rotate with a
+  handle (15° snap, hold Shift for free rotation), see ghost outlines while
+  dragging/nudging, envelope-overlap warnings and occupied-area statistics. Export SVG, DXF, overview CSV/JSON and tiled print pages with
   registration marks and “Print at 100%” instructions; PDF is produced through
   the browser print dialog.
 - **Fabric rolls**: one or more rolls per project with their own width, spacing,
   90° rotation and grainline lock. Automatic shelf layout uses `layout_fabric`
   and expands structured quantities; every placement can then be dragged,
-  rotated (0/90/180/270 or arbitrary angle), mirrored, moved numerically,
-  added or removed. Per-roll and total consumption, fabric area, material area
+  rotated (with the handle, 0/90/180/270 presets or an arbitrary angle),
+  mirrored, moved numerically with ghost previews, added or removed. Per-roll and total consumption, fabric area, material area
   and utilization are shown; roll SVG export is available.
 - **Project files** (`.myogproj`, JSON, format `myog-patterns-editor`, version
   1): named points, raw expressions, definitions, instances, rolls, print

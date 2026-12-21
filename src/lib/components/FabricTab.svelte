@@ -25,6 +25,8 @@
   let evalFailure = $state<string | null>(null);
   let evalTimer: ReturnType<typeof setTimeout> | null = null;
   let evalSeq = 0;
+  let evaluatedRevision = $state(0);
+  let immediateEvalNext = false;
   let autoBusy = $state(false);
   let exportBusy = $state(false);
   let snapToGrid = $state(true);
@@ -33,6 +35,22 @@
   let viewedRollId: string | null = null;
   let needsFit = true;
   let fitOnNextEval = false;
+  let nudgeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  let ghost = $state<{
+    placementId: string;
+    mode: "move" | "rotate";
+    /** Logical top-left position in fabric millimetres. */
+    x: number;
+    y: number;
+    rotation: number;
+    startRotation: number;
+    baseWidthMm: number;
+    baseHeightMm: number;
+    centerX: number;
+    centerY: number;
+    committedRevision: number | null;
+  } | null>(null);
 
   let panning = $state<{
     pointerId: number;
@@ -45,17 +63,25 @@
   let drag = $state<{
     placementId: string;
     pointerId: number;
+    mode: "move" | "rotate";
     startWorldX: number;
     startWorldY: number;
-    startX: number;
-    startY: number;
+    startLogicalX: number;
+    startLogicalY: number;
+    startRotation: number;
+    widthBase: number;
+    heightBase: number;
     widthMm: number;
     heightMm: number;
+    centerX: number;
+    centerY: number;
     visibleMinX: number;
     visibleMaxX: number;
     visibleMinY: number;
     visibleMaxY: number;
     rollWidthMm: number;
+    centerScreenX: number;
+    centerScreenY: number;
   } | null>(null);
 
   const roll = $derived(app.activeRoll);
@@ -103,12 +129,49 @@
   const placementViews = $derived.by(() =>
     (currentEval?.placements ?? []).map((placement) => ({
       ...placement,
+      ghosted: ghost?.placementId === placement.id,
       sx: worldToScreenX(placement.lowMm[0]),
       sy: worldToScreenY(placement.lowMm[1]),
       sw: placement.widthMm * view.zoom,
       sh: placement.heightMm * view.zoom,
+      centerSx: worldToScreenX(placement.lowMm[0] + placement.widthMm / 2),
+      topSy: worldToScreenY(placement.lowMm[1]),
     })),
   );
+
+  const ghostView = $derived.by(() => {
+    if (!ghost) return null;
+    const placement = currentEval?.placements.find((item) => item.id === ghost!.placementId);
+    const label = placement ? labelForPiece(placement.pieceId) : "Piece";
+    if (ghost.mode === "move") {
+      const widthMm = placement?.widthMm ?? ghost.baseWidthMm;
+      const heightMm = placement?.heightMm ?? ghost.baseHeightMm;
+      return {
+        mode: "move" as const,
+        label,
+        sx: worldToScreenX(ghost.x),
+        sy: worldToScreenY(ghost.y),
+        sw: widthMm * view.zoom,
+        sh: heightMm * view.zoom,
+        centerSx: worldToScreenX(ghost.x + widthMm / 2),
+        centerSy: worldToScreenY(ghost.y + heightMm / 2),
+        angle: 0,
+        rotationLabel: "",
+      };
+    }
+    return {
+      mode: "rotate" as const,
+      label,
+      sx: 0,
+      sy: 0,
+      sw: ghost.baseWidthMm * view.zoom,
+      sh: ghost.baseHeightMm * view.zoom,
+      centerSx: worldToScreenX(ghost.centerX),
+      centerSy: worldToScreenY(ghost.centerY),
+      angle: ghost.rotation - ghost.startRotation,
+      rotationLabel: `${roundClean(ghost.rotation, 1)}°`,
+    };
+  });
 
   const rollRect = $derived.by(() => {
     if (!roll) return null;
@@ -130,6 +193,11 @@
       fitOnNextEval = false;
       panning = null;
       drag = null;
+      if (nudgeTimer) {
+        clearTimeout(nudgeTimer);
+        nudgeTimer = null;
+      }
+      ghost = null;
     }
   });
 
@@ -141,6 +209,13 @@
     fitRoll(data.widthMm, Math.max(data.lengthMm, 1));
     needsFit = false;
     fitOnNextEval = false;
+  });
+
+  $effect(() => {
+    const revision = evaluatedRevision;
+    if (ghost && ghost.committedRevision !== null && revision >= ghost.committedRevision) {
+      ghost = null;
+    }
   });
 
   const overlaps = $derived.by(() => {
@@ -193,12 +268,16 @@
     evalTimer = null;
     const engine = app.engine;
     if (!engine || !app.engineReady) return;
+    const immediate = immediateEvalNext;
+    immediateEvalNext = false;
+    const requestRevision = app.revision;
     const seq = ++evalSeq;
     const snapshot = app.snapshot();
     const rollList = snapshot.rolls;
     if (rollList.length === 0) {
       rollEvals = {};
       evalFailure = null;
+      evaluatedRevision = requestRevision;
       return;
     }
     evalTimer = setTimeout(async () => {
@@ -224,11 +303,12 @@
         rollEvals = next;
         lastValidSvg = nextSvg;
         lastValidSize = nextSize;
+        evaluatedRevision = requestRevision;
       } catch (error) {
         if (seq !== evalSeq) return;
         evalFailure = errorText(error);
       }
-    }, 110);
+    }, immediate ? 0 : 110);
   }
 
   $effect(() => {
@@ -395,6 +475,7 @@
       const target = draft.rolls.find((item) => item.id === roll.id);
       if (target) target.placements = target.placements.filter((item) => item.id !== id);
     });
+    if (ghost?.placementId === id) ghost = null;
     const remaining = app.project.rolls.find((item) => item.id === roll.id)?.placements ?? [];
     app.selectPlacement(remaining[Math.min(index, remaining.length - 1)]?.id ?? null);
   }
@@ -415,6 +496,11 @@
         placement.mirror = item.mirror;
         return placement;
       });
+      if (nudgeTimer) {
+        clearTimeout(nudgeTimer);
+        nudgeTimer = null;
+      }
+      ghost = null;
       fitOnNextEval = true;
       app.edit((draft) => {
         const target = draft.rolls.find((item) => item.id === active.id);
@@ -580,9 +666,58 @@
     if (event.button === 0 || event.button === 1) startPan(event);
   }
 
+  function commitGhostPlacement(
+    current: {
+      placementId: string;
+      x: number;
+      y: number;
+      rotation: number;
+    },
+    coalesceKey: string | null,
+  ): void {
+    const rollId = app.ui.selectedRollId;
+    if (!rollId) return;
+    const xBase = roundClean(current.x / baseFactor, 6);
+    const yBase = roundClean(current.y / baseFactor, 6);
+    const rotation = roundClean(current.rotation, 4);
+    immediateEvalNext = true;
+    app.edit(
+      (draft) => {
+        const target = draft.rolls.find((item) => item.id === rollId);
+        const placement = target?.placements.find((item) => item.id === current.placementId);
+        if (placement) {
+          placement.x = xBase;
+          placement.y = yBase;
+          placement.rotation = rotation;
+        }
+      },
+      coalesceKey ? { coalesce: coalesceKey } : {},
+    );
+    if (ghost) {
+      ghost = {
+        ...ghost,
+        x: roundClean(xBase * baseFactor, 4),
+        y: roundClean(yBase * baseFactor, 4),
+        rotation,
+        committedRevision: app.revision,
+      };
+    }
+  }
+
+  function flushPendingGhost(): void {
+    if (nudgeTimer) {
+      clearTimeout(nudgeTimer);
+      nudgeTimer = null;
+    }
+    if (!drag && ghost && ghost.committedRevision === null) {
+      commitGhostPlacement(ghost, ghost.mode === "move" ? `roll-nudge:${ghost.placementId}` : null);
+    }
+  }
+
   function startMove(event: PointerEvent, placementId: string, info: RollPlacementEval): void {
     event.stopPropagation();
     if (event.button !== 0) return;
+    flushPendingGhost();
     app.selectPlacement(placementId);
     const active = app.activeRoll;
     const placement = active?.placements.find((item) => item.id === placementId);
@@ -591,20 +726,94 @@
     const local = clientToLocal(event.clientX, event.clientY);
     const world = localToWorldMm(local.x, local.y);
     const visible = currentVisibleWorld();
+    const centerX = info.lowMm[0] + info.widthMm / 2;
+    const centerY = info.lowMm[1] + info.heightMm / 2;
     drag = {
       placementId,
       pointerId: event.pointerId,
+      mode: "move",
       startWorldX: world.x,
       startWorldY: world.y,
-      startX: placement.x,
-      startY: placement.y,
+      startLogicalX: info.lowMm[0],
+      startLogicalY: info.lowMm[1],
+      startRotation: placement.rotation,
+      widthBase: info.widthMm / baseFactor,
+      heightBase: info.heightMm / baseFactor,
       widthMm: info.widthMm,
       heightMm: info.heightMm,
+      centerX,
+      centerY,
       visibleMinX: visible.minX,
       visibleMaxX: visible.maxX,
       visibleMinY: visible.minY,
       visibleMaxY: visible.maxY,
       rollWidthMm: active.width * baseFactor,
+      centerScreenX: worldToScreenX(centerX),
+      centerScreenY: worldToScreenY(centerY),
+    };
+    ghost = {
+      placementId,
+      mode: "move",
+      x: info.lowMm[0],
+      y: info.lowMm[1],
+      rotation: placement.rotation,
+      startRotation: placement.rotation,
+      baseWidthMm: info.widthMm,
+      baseHeightMm: info.heightMm,
+      centerX,
+      centerY,
+      committedRevision: null,
+    };
+    overlaySvg?.setPointerCapture?.(event.pointerId);
+  }
+
+  function startRotate(event: PointerEvent, placementId: string, info: RollPlacementEval): void {
+    event.stopPropagation();
+    if (event.button !== 0) return;
+    flushPendingGhost();
+    app.selectPlacement(placementId);
+    const active = app.activeRoll;
+    const placement = active?.placements.find((item) => item.id === placementId);
+    if (!active || !placement) return;
+    event.preventDefault();
+    const visible = currentVisibleWorld();
+    const centerX = info.lowMm[0] + info.widthMm / 2;
+    const centerY = info.lowMm[1] + info.heightMm / 2;
+    drag = {
+      placementId,
+      pointerId: event.pointerId,
+      mode: "rotate",
+      startWorldX: 0,
+      startWorldY: 0,
+      startLogicalX: info.lowMm[0],
+      startLogicalY: info.lowMm[1],
+      startRotation: placement.rotation,
+      widthBase: info.widthMm / baseFactor,
+      heightBase: info.heightMm / baseFactor,
+      widthMm: info.widthMm,
+      heightMm: info.heightMm,
+      centerX,
+      centerY,
+      visibleMinX: visible.minX,
+      visibleMaxX: visible.maxX,
+      visibleMinY: visible.minY,
+      visibleMaxY: visible.maxY,
+      rollWidthMm: active.width * baseFactor,
+      centerScreenX: worldToScreenX(centerX),
+      centerScreenY: worldToScreenY(centerY),
+    };
+    ghost = {
+      placementId,
+      mode: "rotate",
+      x: info.lowMm[0],
+      y: info.lowMm[1],
+      rotation: placement.rotation,
+      startRotation: placement.rotation,
+      baseWidthMm: info.widthMm,
+      baseHeightMm: info.heightMm,
+      centerX,
+      centerY,
+      committedRevision: null,
     };
     overlaySvg?.setPointerCapture?.(event.pointerId);
   }
@@ -620,34 +829,50 @@
     }
     if (!drag || drag.pointerId !== event.pointerId) return;
     const local = clientToLocal(event.clientX, event.clientY);
+    if (drag.mode === "rotate") {
+      let angle = (Math.atan2(local.y - drag.centerScreenY, local.x - drag.centerScreenX) * 180) / Math.PI + 90;
+      if (!event.shiftKey) angle = Math.round(angle / 15) * 15;
+      angle = ((angle % 360) + 360) % 360;
+      const rotation = roundClean(angle, 4);
+      if (ghost && ghost.rotation !== rotation) {
+        ghost = { ...ghost, rotation, committedRevision: null };
+      }
+      return;
+    }
     const world = localToWorldMm(local.x, local.y);
-    let x = drag.startX + (world.x - drag.startWorldX) / baseFactor;
-    let y = drag.startY + (world.y - drag.startWorldY) / baseFactor;
+    let x = drag.startLogicalX / baseFactor + (world.x - drag.startWorldX) / baseFactor;
+    let y = drag.startLogicalY / baseFactor + (world.y - drag.startWorldY) / baseFactor;
     if (snapToGrid && gridStep > 0) {
       x = Math.round(x / gridStep) * gridStep;
       y = Math.round(y / gridStep) * gridStep;
     }
     // Keep the piece inside both the roll width and the visible canvas.
-    const lowX = clampFabricLowMm(
-      x * baseFactor,
-      drag.widthMm,
-      drag.visibleMinX,
-      drag.visibleMaxX,
-      drag.rollWidthMm,
+    const lowX = roundClean(
+      clampFabricLowMm(x * baseFactor, drag.widthMm, drag.visibleMinX, drag.visibleMaxX, drag.rollWidthMm),
+      4,
     );
-    const lowY = clampFabricLowMm(
-      y * baseFactor,
-      drag.heightMm,
-      drag.visibleMinY,
-      drag.visibleMaxY,
-      Number.POSITIVE_INFINITY,
+    const lowY = roundClean(
+      clampFabricLowMm(y * baseFactor, drag.heightMm, drag.visibleMinY, drag.visibleMaxY, Number.POSITIVE_INFINITY),
+      4,
     );
-    x = roundClean(lowX / baseFactor, 4);
-    y = roundClean(lowY / baseFactor, 4);
-    patchPlacement(drag.placementId, { x, y }, "move-drag");
+    if (!ghost || ghost.x !== lowX || ghost.y !== lowY) {
+      ghost = {
+        placementId: drag.placementId,
+        mode: "move",
+        x: lowX,
+        y: lowY,
+        rotation: drag.startRotation,
+        startRotation: drag.startRotation,
+        baseWidthMm: drag.widthMm,
+        baseHeightMm: drag.heightMm,
+        centerX: lowX + drag.widthMm / 2,
+        centerY: lowY + drag.heightMm / 2,
+        committedRevision: null,
+      };
+    }
   }
 
-  function releasePointerCapture(event: PointerEvent): void {
+  function releasePointerCapture(event: { pointerId: number }): void {
     try {
       overlaySvg?.releasePointerCapture?.(event.pointerId);
     } catch {
@@ -663,8 +888,37 @@
     }
     if (!drag || drag.pointerId !== event.pointerId) return;
     releasePointerCapture(event);
+    const finished = drag;
     drag = null;
-    app.endCoalesce();
+    if (ghost && ghost.placementId === finished.placementId) {
+      const changed =
+        ghost.mode === "move"
+          ? Math.abs(ghost.x - finished.startLogicalX) > 1e-6 ||
+            Math.abs(ghost.y - finished.startLogicalY) > 1e-6
+          : Math.abs(ghost.rotation - finished.startRotation) > 1e-6;
+      if (changed) commitGhostPlacement(ghost, null);
+      else ghost = null;
+    }
+  }
+
+  function scheduleNudgeCommit(): void {
+    if (nudgeTimer) clearTimeout(nudgeTimer);
+    nudgeTimer = setTimeout(() => {
+      nudgeTimer = null;
+      if (!ghost || ghost.committedRevision !== null) return;
+      if (ghost.mode === "move") {
+        const placement = currentEval?.placements.find((item) => item.id === ghost!.placementId);
+        if (
+          placement &&
+          Math.abs(ghost.x - placement.lowMm[0]) < 1e-6 &&
+          Math.abs(ghost.y - placement.lowMm[1]) < 1e-6
+        ) {
+          ghost = null;
+          return;
+        }
+      }
+      commitGhostPlacement(ghost, ghost.mode === "move" ? `roll-nudge:${ghost.placementId}` : null);
+    }, 180);
   }
 
   function moveSelectedPlacementBy(dxBase: number, dyBase: number): void {
@@ -672,29 +926,68 @@
     const placement = selectedPlacement;
     const info = evaluationForSelected;
     if (!active || !placement || !info) return;
+    const base =
+      ghost && ghost.placementId === placement.id && ghost.mode === "move"
+        ? ghost
+        : { x: info.lowMm[0], y: info.lowMm[1] };
     const visible = currentVisibleWorld();
-    const lowX = clampFabricLowMm(
-      placement.x * baseFactor + dxBase * baseFactor,
-      info.widthMm,
-      visible.minX,
-      visible.maxX,
-      active.width * baseFactor,
+    const lowX = roundClean(
+      clampFabricLowMm(
+        base.x + dxBase * baseFactor,
+        info.widthMm,
+        visible.minX,
+        visible.maxX,
+        active.width * baseFactor,
+      ),
+      4,
     );
-    const lowY = clampFabricLowMm(
-      placement.y * baseFactor + dyBase * baseFactor,
-      info.heightMm,
-      visible.minY,
-      visible.maxY,
-      Number.POSITIVE_INFINITY,
+    const lowY = roundClean(
+      clampFabricLowMm(
+        base.y + dyBase * baseFactor,
+        info.heightMm,
+        visible.minY,
+        visible.maxY,
+        Number.POSITIVE_INFINITY,
+      ),
+      4,
     );
-    patchPlacement(
-      placement.id,
-      { x: roundClean(lowX / baseFactor, 4), y: roundClean(lowY / baseFactor, 4) },
-      "arrow-move",
-    );
+    if (Math.abs(lowX - base.x) < 1e-9 && Math.abs(lowY - base.y) < 1e-9) return;
+    ghost = {
+      placementId: placement.id,
+      mode: "move",
+      x: lowX,
+      y: lowY,
+      rotation: placement.rotation,
+      startRotation: placement.rotation,
+      baseWidthMm: info.widthMm,
+      baseHeightMm: info.heightMm,
+      centerX: lowX + info.widthMm / 2,
+      centerY: lowY + info.heightMm / 2,
+      committedRevision: null,
+    };
+    scheduleNudgeCommit();
   }
 
   function handleWindowKeyDown(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+      let handled = false;
+      if (nudgeTimer) {
+        clearTimeout(nudgeTimer);
+        nudgeTimer = null;
+        handled = true;
+      }
+      if (drag) {
+        releasePointerCapture({ pointerId: drag.pointerId });
+        drag = null;
+        handled = true;
+      }
+      if (ghost && ghost.committedRevision === null) {
+        ghost = null;
+        handled = true;
+      }
+      if (handled) event.preventDefault();
+      return;
+    }
     if (!selectedPlacement || event.defaultPrevented) return;
     const target = event.target as HTMLElement | null;
     if (
@@ -720,12 +1013,11 @@
     moveSelectedPlacementBy(direction[0] * step, direction[1] * step);
   }
 
-  function stepNumberField(
-    event: KeyboardEvent,
-    current: number,
-    apply: (value: number) => void,
-  ): void {
+  function stepNumberField(event: KeyboardEvent, apply: (value: number) => void): void {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const input = event.currentTarget as HTMLInputElement | null;
+    const current = Number(input?.value ?? "");
+    if (!Number.isFinite(current)) return;
     event.preventDefault();
     const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
     const delta =
@@ -868,7 +1160,7 @@
           </svg>
         {/if}
         {#if visibleSvg && previewSize}
-          <div class="svg-preview-layer world" class:stale={stalePreview} style={previewWorldStyle}>{@html visibleSvg}</div>
+          <div class="svg-preview-layer world" class:stale={stalePreview || ghost !== null} style={previewWorldStyle}>{@html visibleSvg}</div>
         {/if}
         <svg
           bind:this={overlaySvg}
@@ -897,9 +1189,9 @@
             />
           {/if}
           {#each placementViews as placement (placement.id)}
-            {@const selected = placement.id === app.ui.selectedPlacementId}
+            {@const selected = placement.id === app.ui.selectedPlacementId && !placement.ghosted}
             {@const grainLocked = roll?.lockGrainline && placement.grainline !== null && Math.abs((((placement.rotation + 180) % 180) + 180) % 180) > 1e-6}
-            <g>
+            <g opacity={placement.ghosted ? 0.32 : 1}>
               <rect
                 x={placement.sx}
                 y={placement.sy}
@@ -921,9 +1213,68 @@
                   fill="#165344"
                   pointer-events="none"
                 >{labelForPiece(placement.pieceId)}</text>
+                <line
+                  x1={placement.centerSx}
+                  y1={placement.topSy}
+                  x2={placement.centerSx}
+                  y2={placement.topSy - 16}
+                  stroke="#1f6f5c"
+                  stroke-width="1.8"
+                  pointer-events="none"
+                />
+                <circle
+                  cx={placement.centerSx}
+                  cy={placement.topSy - 23}
+                  r="8"
+                  fill="#ffffff"
+                  stroke="#1f6f5c"
+                  stroke-width="2"
+                  style="cursor:grab"
+                  onpointerdown={(event) => startRotate(event, placement.id, placement)}
+                />
               {/if}
             </g>
           {/each}
+          {#if ghostView}
+            {#if ghostView.mode === "move"}
+              <g pointer-events="none">
+                <rect
+                  x={ghostView.sx}
+                  y={ghostView.sy}
+                  width={ghostView.sw}
+                  height={ghostView.sh}
+                  fill="rgba(37,99,235,0.10)"
+                  stroke="#2563eb"
+                  stroke-width="2"
+                  stroke-dasharray="6,4"
+                />
+                <text x={ghostView.sx} y={ghostView.sy - 8} font-size="12.5" font-weight="700" fill="#1d4ed8">{ghostView.label}</text>
+              </g>
+            {:else}
+              <g pointer-events="none">
+                <g transform={`rotate(${ghostView.angle} ${ghostView.centerSx} ${ghostView.centerSy})`}>
+                  <rect
+                    x={ghostView.centerSx - ghostView.sw / 2}
+                    y={ghostView.centerSy - ghostView.sh / 2}
+                    width={ghostView.sw}
+                    height={ghostView.sh}
+                    fill="rgba(37,99,235,0.10)"
+                    stroke="#2563eb"
+                    stroke-width="2"
+                    stroke-dasharray="6,4"
+                  />
+                </g>
+                <text
+                  x={ghostView.centerSx}
+                  y={ghostView.centerSy - Math.max(ghostView.sw, ghostView.sh) / 2 - 12}
+                  text-anchor="middle"
+                  font-size="12.5"
+                  font-weight="700"
+                  fill="#1d4ed8"
+                >{ghostView.label} · {ghostView.rotationLabel}</text>
+              </g>
+            {/if}
+          {/if}
         </svg>
         {#if app.project.rolls.length === 0}
           <div class="stage-empty"><strong>No fabric rolls.</strong><br />Add a roll from the left panel to lay out pieces and estimate fabric consumption.</div>
@@ -1062,7 +1413,7 @@
                       step="0.1"
                       value={placement.x}
                       oninput={(event) => setPlacementNumber(placement.id, "x", event.currentTarget.value)}
-                      onkeydown={(event) => stepNumberField(event, placement.x, (value) => setPlacementNumber(placement.id, "x", String(value)))}
+                      onkeydown={(event) => stepNumberField(event, (value) => setPlacementNumber(placement.id, "x", String(value)))}
                     />
                   </div>
                   <div class="field">
@@ -1074,7 +1425,7 @@
                       step="0.1"
                       value={placement.y}
                       oninput={(event) => setPlacementNumber(placement.id, "y", event.currentTarget.value)}
-                      onkeydown={(event) => stepNumberField(event, placement.y, (value) => setPlacementNumber(placement.id, "y", String(value)))}
+                      onkeydown={(event) => stepNumberField(event, (value) => setPlacementNumber(placement.id, "y", String(value)))}
                     />
                   </div>
                 </div>

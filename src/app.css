@@ -1102,3 +1102,7 @@ details.section > .section-body {
     break-after: auto;
   }
 }
+
+.ghost-point {
+  pointer-events: none;
+}

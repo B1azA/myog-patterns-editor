@@ -37,9 +37,11 @@
   let evalData = $state<SheetEval | null>(null);
   let evalFailure = $state<string | null>(null);
   let lastValidSvg = $state<string | null>(null);
-  let lastValidSize = $state<{ widthMm: number; heightMm: number } | null>(null);
+  let lastValidInfo = $state<{ widthMm: number; heightMm: number; originMm: [number, number] } | null>(null);
   let evalTimer: ReturnType<typeof setTimeout> | null = null;
   let evalSeq = 0;
+  let evaluatedRevision = $state(0);
+  let immediateEvalNext = false;
   let exporting = $state<string | null>(null);
   let tiledPages = $state<TiledPageEval[] | null>(null);
   let tiledBusy = $state(false);
@@ -50,6 +52,22 @@
   let guides = $state<{ x: number | null; y: number | null }>({ x: null, y: null });
   let needsFit = true;
   let fitOnNextEval = false;
+  let nudgeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  let ghost = $state<{
+    instanceId: string;
+    mode: "move" | "rotate";
+    /** Logical low position in millimetres (move) or start low position (rotate). */
+    x: number;
+    y: number;
+    rotation: number;
+    startRotation: number;
+    baseWidthMm: number;
+    baseHeightMm: number;
+    centerX: number;
+    centerY: number;
+    committedRevision: number | null;
+  } | null>(null);
 
   let panning = $state<{
     pointerId: number;
@@ -65,13 +83,15 @@
     pointerId: number;
     startWorldX: number;
     startWorldY: number;
-    startX: number;
-    startY: number;
+    startLogicalX: number;
+    startLogicalY: number;
+    startRotation: number;
     widthBase: number;
     heightBase: number;
     widthMm: number;
     heightMm: number;
-    marginMm: number;
+    centerX: number;
+    centerY: number;
     visibleMinX: number;
     visibleMaxX: number;
     visibleMinY: number;
@@ -108,8 +128,10 @@
     return warnings;
   });
   const visibleSvg = $derived(evalData?.svg ?? lastValidSvg ?? null);
-  const previewSize = $derived(
-    evalData?.svg ? { widthMm: evalData.widthMm, heightMm: evalData.heightMm } : lastValidSize,
+  const previewInfo = $derived(
+    evalData?.svg
+      ? { widthMm: evalData.widthMm, heightMm: evalData.heightMm, originMm: evalData.contentOriginMm }
+      : lastValidInfo,
   );
   const showStale = $derived(!!visibleSvg && (!evalData || evalData.svg === null));
 
@@ -126,32 +148,82 @@
   );
 
   const previewWorldStyle = $derived.by(() => {
-    const size = previewSize;
+    const size = previewInfo;
     if (!visibleSvg || !size) return "";
-    const left = stageW / 2 - view.centerX * view.zoom;
-    const top = stageH / 2 - view.centerY * view.zoom;
+    const left = stageW / 2 + (-size.originMm[0] - view.centerX) * view.zoom;
+    const top = stageH / 2 + (-size.originMm[1] - view.centerY) * view.zoom;
     return `left:${left}px;top:${top}px;width:${size.widthMm * view.zoom}px;height:${size.heightMm * view.zoom}px;`;
   });
 
-  const placementViews = $derived.by(() =>
-    (evalData?.placements ?? []).map((placement) => ({
-      ...placement,
-      sx: worldToScreenX(placement.lowMm[0]),
-      sy: worldToScreenY(placement.lowMm[1]),
-      sw: placement.widthMm * view.zoom,
-      sh: placement.heightMm * view.zoom,
-      centerSx: worldToScreenX((placement.lowMm[0] + placement.highMm[0]) / 2),
-      topSy: worldToScreenY(placement.lowMm[1]),
-    })),
-  );
+  const placementViews = $derived.by(() => {
+    const origin = evalData?.contentOriginMm ?? [0, 0];
+    return (evalData?.placements ?? []).map((placement) => {
+      const lowX = placement.lowMm[0] - origin[0];
+      const lowY = placement.lowMm[1] - origin[1];
+      const ghosted = ghost?.instanceId === placement.instanceId;
+      return {
+        ...placement,
+        lowX,
+        lowY,
+        ghosted,
+        sx: worldToScreenX(lowX),
+        sy: worldToScreenY(lowY),
+        sw: placement.widthMm * view.zoom,
+        sh: placement.heightMm * view.zoom,
+        centerSx: worldToScreenX(lowX + placement.widthMm / 2),
+        topSy: worldToScreenY(lowY),
+      };
+    });
+  });
+
+  const ghostView = $derived.by(() => {
+    if (!ghost) return null;
+    const placement = evalData?.placements.find((item) => item.instanceId === ghost!.instanceId);
+    const label = placement?.label ?? "Piece";
+    if (ghost.mode === "move") {
+      const widthMm = placement?.widthMm ?? ghost.baseWidthMm;
+      const heightMm = placement?.heightMm ?? ghost.baseHeightMm;
+      return {
+        mode: "move" as const,
+        label,
+        sx: worldToScreenX(ghost.x),
+        sy: worldToScreenY(ghost.y),
+        sw: widthMm * view.zoom,
+        sh: heightMm * view.zoom,
+        centerSx: worldToScreenX(ghost.x + widthMm / 2),
+        centerSy: worldToScreenY(ghost.y + heightMm / 2),
+        angle: 0,
+        rotationLabel: "",
+      };
+    }
+    return {
+      mode: "rotate" as const,
+      label,
+      sx: 0,
+      sy: 0,
+      sw: ghost.baseWidthMm * view.zoom,
+      sh: ghost.baseHeightMm * view.zoom,
+      centerSx: worldToScreenX(ghost.centerX),
+      centerSy: worldToScreenY(ghost.centerY),
+      angle: ghost.rotation - ghost.startRotation,
+      rotationLabel: `${roundClean(ghost.rotation, 1)}°`,
+    };
+  });
 
   $effect(() => {
     const data = evalData;
     if (!data || data.empty || stageW < 2 || stageH < 2) return;
     if (!needsFit && !fitOnNextEval) return;
-    fitSheet(data.widthMm, data.heightMm);
+    fitSheet(data.widthMm, data.heightMm, data.contentOriginMm[0], data.contentOriginMm[1]);
     needsFit = false;
     fitOnNextEval = false;
+  });
+
+  $effect(() => {
+    const revision = evaluatedRevision;
+    if (ghost && ghost.committedRevision !== null && revision >= ghost.committedRevision) {
+      ghost = null;
+    }
   });
 
   // --------------------------------------------------------- evaluation ----
@@ -161,6 +233,9 @@
     evalTimer = null;
     const engine = app.engine;
     if (!engine || !app.engineReady) return;
+    const immediate = immediateEvalNext;
+    immediateEvalNext = false;
+    const requestRevision = app.revision;
     const seq = ++evalSeq;
     const snapshot = app.snapshot();
     evalTimer = setTimeout(async () => {
@@ -170,9 +245,14 @@
         if (seq !== evalSeq) return;
         evalFailure = null;
         evalData = result;
+        evaluatedRevision = requestRevision;
         if (result.svg) {
           lastValidSvg = result.svg;
-          lastValidSize = { widthMm: result.widthMm, heightMm: result.heightMm };
+          lastValidInfo = {
+            widthMm: result.widthMm,
+            heightMm: result.heightMm,
+            originMm: result.contentOriginMm,
+          };
         } else if (result.empty) {
           needsFit = true;
         }
@@ -180,7 +260,7 @@
         if (seq !== evalSeq) return;
         evalFailure = errorText(error);
       }
-    }, 100);
+    }, immediate ? 0 : 100);
   }
 
   $effect(() => {
@@ -256,6 +336,7 @@
     app.edit((draft) => {
       draft.sheet.instances = draft.sheet.instances.filter((item) => item.id !== id);
     });
+    if (ghost?.instanceId === id) ghost = null;
     const remaining = app.project.sheet.instances;
     app.selectInstance(remaining[Math.min(index, remaining.length - 1)]?.id ?? null);
   }
@@ -273,7 +354,6 @@
   function setInstanceNumber(id: string, field: "x" | "y" | "rotation", value: string): void {
     const parsed = Number(value);
     if (!Number.isFinite(parsed)) return;
-    if (field !== "rotation" && parsed < 0) return;
     patchInstance(id, { [field]: roundClean(parsed, 6) }, field);
   }
 
@@ -368,15 +448,15 @@
     };
   }
 
-  function fitSheet(widthMm: number, heightMm: number): void {
+  function fitSheet(widthMm: number, heightMm: number, originX: number, originY: number): void {
     if (stageW < 2 || stageH < 2) return;
     const padding = 64;
     const availableW = Math.max(80, stageW - 2 * padding);
     const availableH = Math.max(80, stageH - 2 * padding);
     const zoom = Math.min(availableW / Math.max(widthMm, 1), availableH / Math.max(heightMm, 1), SHEET_FIT_MAX_ZOOM);
     view = {
-      centerX: widthMm / 2,
-      centerY: heightMm / 2,
+      centerX: -originX + widthMm / 2,
+      centerY: -originY + heightMm / 2,
       zoom: clampValue(zoom, SHEET_MIN_ZOOM, SHEET_MAX_ZOOM),
     };
   }
@@ -403,15 +483,15 @@
     };
   }
 
-  function clampPlacementLowMm(lowMm: number, sizeMm: number, viewMin: number, viewMax: number, marginMm: number): number {
+  function clampPlacementLowMm(lowMm: number, sizeMm: number, viewMin: number, viewMax: number): number {
     const visible = viewMax - viewMin;
     let lower: number;
     let upper: number;
     if (sizeMm <= visible - 1e-6) {
-      lower = Math.max(viewMin, marginMm);
+      lower = viewMin;
       upper = viewMax - sizeMm;
     } else {
-      lower = Math.max(viewMin - sizeMm + MIN_VISIBLE_MM, marginMm);
+      lower = viewMin - sizeMm + MIN_VISIBLE_MM;
       upper = viewMax - MIN_VISIBLE_MM;
     }
     if (upper < lower) upper = lower;
@@ -435,46 +515,111 @@
   }
 
   function contentBox(placement: SheetPlacementEval): { x0: number; y0: number; x1: number; y1: number } {
-    const margin = evalData?.marginMm ?? 0;
+    const origin = evalData?.contentOriginMm ?? [0, 0];
     return {
-      x0: (placement.lowMm[0] - margin) / baseFactor,
-      x1: (placement.highMm[0] - margin) / baseFactor,
-      y0: (placement.lowMm[1] - margin) / baseFactor,
-      y1: (placement.highMm[1] - margin) / baseFactor,
+      x0: (placement.lowMm[0] - origin[0]) / baseFactor,
+      x1: (placement.highMm[0] - origin[0]) / baseFactor,
+      y0: (placement.lowMm[1] - origin[1]) / baseFactor,
+      y1: (placement.highMm[1] - origin[1]) / baseFactor,
     };
+  }
+
+  function commitGhostInstance(
+    current: {
+      instanceId: string;
+      x: number;
+      y: number;
+      rotation: number;
+    },
+    coalesceKey: string | null,
+  ): void {
+    const xBase = roundClean(current.x / baseFactor, 6);
+    const yBase = roundClean(current.y / baseFactor, 6);
+    const rotation = roundClean(current.rotation, 4);
+    immediateEvalNext = true;
+    app.edit(
+      (draft) => {
+        const instance = draft.sheet.instances.find((item) => item.id === current.instanceId);
+        if (instance) {
+          instance.x = xBase;
+          instance.y = yBase;
+          instance.rotation = rotation;
+        }
+      },
+      coalesceKey ? { coalesce: coalesceKey } : {},
+    );
+    if (ghost) {
+      ghost = {
+        ...ghost,
+        x: roundClean(xBase * baseFactor, 4),
+        y: roundClean(yBase * baseFactor, 4),
+        rotation,
+        committedRevision: app.revision,
+      };
+    }
+  }
+
+  function flushPendingGhost(): void {
+    if (nudgeTimer) {
+      clearTimeout(nudgeTimer);
+      nudgeTimer = null;
+    }
+    if (!drag && ghost && ghost.committedRevision === null) {
+      commitGhostInstance(ghost, ghost.mode === "move" ? `sheet-nudge:${ghost.instanceId}` : null);
+    }
   }
 
   function startMove(event: PointerEvent, instanceId: string): void {
     event.stopPropagation();
     if (event.button !== 0) return;
+    flushPendingGhost();
     app.selectInstance(instanceId);
     const placement = evalData?.placements.find((item) => item.instanceId === instanceId);
     const instance = instances.find((item) => item.id === instanceId);
-    if (!placement || !instance) return;
+    if (!placement || !instance || !evalData) return;
     event.preventDefault();
+    const origin = evalData.contentOriginMm;
     const local = clientToLocal(event.clientX, event.clientY);
     const world = localToWorldMm(local.x, local.y);
     const visible = currentVisibleWorld();
-    const margin = evalData?.marginMm ?? 0;
+    const lowX = placement.lowMm[0] - origin[0];
+    const lowY = placement.lowMm[1] - origin[1];
+    const centerX = lowX + placement.widthMm / 2;
+    const centerY = lowY + placement.heightMm / 2;
     drag = {
       mode: "move",
       instanceId,
       pointerId: event.pointerId,
       startWorldX: world.x,
       startWorldY: world.y,
-      startX: instance.x,
-      startY: instance.y,
+      startLogicalX: lowX,
+      startLogicalY: lowY,
+      startRotation: instance.rotation,
       widthBase: placement.widthMm / baseFactor,
       heightBase: placement.heightMm / baseFactor,
       widthMm: placement.widthMm,
       heightMm: placement.heightMm,
-      marginMm: margin,
+      centerX,
+      centerY,
       visibleMinX: visible.minX,
       visibleMaxX: visible.maxX,
       visibleMinY: visible.minY,
       visibleMaxY: visible.maxY,
-      centerScreenX: worldToScreenX((placement.lowMm[0] + placement.highMm[0]) / 2),
-      centerScreenY: worldToScreenY((placement.lowMm[1] + placement.highMm[1]) / 2),
+      centerScreenX: worldToScreenX(centerX),
+      centerScreenY: worldToScreenY(centerY),
+    };
+    ghost = {
+      instanceId,
+      mode: "move",
+      x: lowX,
+      y: lowY,
+      rotation: instance.rotation,
+      startRotation: instance.rotation,
+      baseWidthMm: placement.widthMm,
+      baseHeightMm: placement.heightMm,
+      centerX,
+      centerY,
+      committedRevision: null,
     };
     overlaySvg?.setPointerCapture?.(event.pointerId);
     guides = { x: null, y: null };
@@ -483,32 +628,54 @@
   function startRotate(event: PointerEvent, instanceId: string): void {
     event.stopPropagation();
     if (event.button !== 0) return;
+    flushPendingGhost();
     app.selectInstance(instanceId);
     const placement = evalData?.placements.find((item) => item.instanceId === instanceId);
-    if (!placement) return;
+    const instance = instances.find((item) => item.id === instanceId);
+    if (!placement || !instance || !evalData) return;
     event.preventDefault();
-    const margin = evalData?.marginMm ?? 0;
+    const origin = evalData.contentOriginMm;
+    const lowX = placement.lowMm[0] - origin[0];
+    const lowY = placement.lowMm[1] - origin[1];
+    const centerX = lowX + placement.widthMm / 2;
+    const centerY = lowY + placement.heightMm / 2;
     drag = {
       mode: "rotate",
       instanceId,
       pointerId: event.pointerId,
       startWorldX: 0,
       startWorldY: 0,
-      startX: 0,
-      startY: 0,
-      widthBase: 0,
-      heightBase: 0,
+      startLogicalX: lowX,
+      startLogicalY: lowY,
+      startRotation: instance.rotation,
+      widthBase: placement.widthMm / baseFactor,
+      heightBase: placement.heightMm / baseFactor,
       widthMm: placement.widthMm,
       heightMm: placement.heightMm,
-      marginMm: margin,
+      centerX,
+      centerY,
       visibleMinX: 0,
       visibleMaxX: 0,
       visibleMinY: 0,
       visibleMaxY: 0,
-      centerScreenX: worldToScreenX((placement.lowMm[0] + placement.highMm[0]) / 2),
-      centerScreenY: worldToScreenY((placement.lowMm[1] + placement.highMm[1]) / 2),
+      centerScreenX: worldToScreenX(centerX),
+      centerScreenY: worldToScreenY(centerY),
+    };
+    ghost = {
+      instanceId,
+      mode: "rotate",
+      x: lowX,
+      y: lowY,
+      rotation: instance.rotation,
+      startRotation: instance.rotation,
+      baseWidthMm: placement.widthMm,
+      baseHeightMm: placement.heightMm,
+      centerX,
+      centerY,
+      committedRevision: null,
     };
     overlaySvg?.setPointerCapture?.(event.pointerId);
+    guides = { x: null, y: null };
   }
 
   function handlePointerMove(event: PointerEvent): void {
@@ -526,12 +693,27 @@
       let angle = (Math.atan2(local.y - drag.centerScreenY, local.x - drag.centerScreenX) * 180) / Math.PI + 90;
       if (!event.shiftKey) angle = Math.round(angle / 15) * 15;
       angle = ((angle % 360) + 360) % 360;
-      patchInstance(drag.instanceId, { rotation: roundClean(angle, 4) }, "rotation-drag");
+      const rotation = roundClean(angle, 4);
+      if (!ghost || ghost.rotation !== rotation) {
+        ghost = {
+          instanceId: drag.instanceId,
+          mode: "rotate",
+          x: drag.startLogicalX,
+          y: drag.startLogicalY,
+          rotation,
+          startRotation: drag.startRotation,
+          baseWidthMm: drag.widthMm,
+          baseHeightMm: drag.heightMm,
+          centerX: drag.centerX,
+          centerY: drag.centerY,
+          committedRevision: null,
+        };
+      }
       return;
     }
     const world = localToWorldMm(local.x, local.y);
-    let x = drag.startX + (world.x - drag.startWorldX) / baseFactor;
-    let y = drag.startY + (world.y - drag.startWorldY) / baseFactor;
+    let x = drag.startLogicalX / baseFactor + (world.x - drag.startWorldX) / baseFactor;
+    let y = drag.startLogicalY / baseFactor + (world.y - drag.startWorldY) / baseFactor;
     if (snapToGrid && gridStep > 0) {
       x = Math.round(x / gridStep) * gridStep;
       y = Math.round(y / gridStep) * gridStep;
@@ -573,30 +755,36 @@
     if (Number.isFinite(bestDx)) x += bestDx;
     if (Number.isFinite(bestDy)) y += bestDy;
     // The piece must stay inside the visible canvas; zoom out or pan to go further.
-    const lowX = clampPlacementLowMm(
-      drag.marginMm + x * baseFactor,
-      drag.widthMm,
-      drag.visibleMinX,
-      drag.visibleMaxX,
-      drag.marginMm,
+    const lowX = roundClean(
+      clampPlacementLowMm(x * baseFactor, drag.widthMm, drag.visibleMinX, drag.visibleMaxX),
+      4,
     );
-    const lowY = clampPlacementLowMm(
-      drag.marginMm + y * baseFactor,
-      drag.heightMm,
-      drag.visibleMinY,
-      drag.visibleMaxY,
-      drag.marginMm,
+    const lowY = roundClean(
+      clampPlacementLowMm(y * baseFactor, drag.heightMm, drag.visibleMinY, drag.visibleMaxY),
+      4,
     );
-    x = (lowX - drag.marginMm) / baseFactor;
-    y = (lowY - drag.marginMm) / baseFactor;
     guides = {
-      x: guideX === null ? null : drag.marginMm + guideX * baseFactor,
-      y: guideY === null ? null : drag.marginMm + guideY * baseFactor,
+      x: guideX === null ? null : guideX * baseFactor,
+      y: guideY === null ? null : guideY * baseFactor,
     };
-    patchInstance(drag.instanceId, { x: roundClean(x, 4), y: roundClean(y, 4) }, "move-drag");
+    if (!ghost || ghost.x !== lowX || ghost.y !== lowY) {
+      ghost = {
+        instanceId: drag.instanceId,
+        mode: "move",
+        x: lowX,
+        y: lowY,
+        rotation: drag.startRotation,
+        startRotation: drag.startRotation,
+        baseWidthMm: drag.widthMm,
+        baseHeightMm: drag.heightMm,
+        centerX: lowX + drag.widthMm / 2,
+        centerY: lowY + drag.heightMm / 2,
+        committedRevision: null,
+      };
+    }
   }
 
-  function releasePointerCapture(event: PointerEvent): void {
+  function releasePointerCapture(event: { pointerId: number }): void {
     try {
       overlaySvg?.releasePointerCapture?.(event.pointerId);
     } catch {
@@ -612,42 +800,99 @@
     }
     if (!drag || drag.pointerId !== event.pointerId) return;
     releasePointerCapture(event);
+    const finished = drag;
     drag = null;
     guides = { x: null, y: null };
-    app.endCoalesce();
+    if (ghost && ghost.instanceId === finished.instanceId) {
+      const changed =
+        ghost.mode === "move"
+          ? Math.abs(ghost.x - finished.startLogicalX) > 1e-6 ||
+            Math.abs(ghost.y - finished.startLogicalY) > 1e-6
+          : Math.abs(ghost.rotation - finished.startRotation) > 1e-6;
+      if (changed) commitGhostInstance(ghost, null);
+      else ghost = null;
+    }
+  }
+
+  function scheduleNudgeCommit(): void {
+    if (nudgeTimer) clearTimeout(nudgeTimer);
+    nudgeTimer = setTimeout(() => {
+      nudgeTimer = null;
+      if (!ghost || ghost.committedRevision !== null) return;
+      if (ghost.mode === "move" && evalData) {
+        const placement = evalData.placements.find((item) => item.instanceId === ghost!.instanceId);
+        if (placement) {
+          const origin = evalData.contentOriginMm;
+          const authX = placement.lowMm[0] - origin[0];
+          const authY = placement.lowMm[1] - origin[1];
+          if (Math.abs(ghost.x - authX) < 1e-6 && Math.abs(ghost.y - authY) < 1e-6) {
+            ghost = null;
+            return;
+          }
+        }
+      }
+      commitGhostInstance(ghost, ghost.mode === "move" ? `sheet-nudge:${ghost.instanceId}` : null);
+    }, 180);
   }
 
   function moveSelectedInstanceBy(dxBase: number, dyBase: number): void {
     const instance = selectedInstance;
     const placement = selectedPlacement;
     if (!instance || !placement || !evalData) return;
-    const margin = evalData.marginMm;
+    const origin = evalData.contentOriginMm;
+    const authX = placement.lowMm[0] - origin[0];
+    const authY = placement.lowMm[1] - origin[1];
+    const base =
+      ghost && ghost.instanceId === instance.id && ghost.mode === "move"
+        ? ghost
+        : { x: authX, y: authY };
     const visible = currentVisibleWorld();
-    const lowX = clampPlacementLowMm(
-      placement.lowMm[0] + dxBase * baseFactor,
-      placement.widthMm,
-      visible.minX,
-      visible.maxX,
-      margin,
+    const lowX = roundClean(
+      clampPlacementLowMm(base.x + dxBase * baseFactor, placement.widthMm, visible.minX, visible.maxX),
+      4,
     );
-    const lowY = clampPlacementLowMm(
-      placement.lowMm[1] + dyBase * baseFactor,
-      placement.heightMm,
-      visible.minY,
-      visible.maxY,
-      margin,
+    const lowY = roundClean(
+      clampPlacementLowMm(base.y + dyBase * baseFactor, placement.heightMm, visible.minY, visible.maxY),
+      4,
     );
-    patchInstance(
-      instance.id,
-      {
-        x: roundClean((lowX - margin) / baseFactor, 4),
-        y: roundClean((lowY - margin) / baseFactor, 4),
-      },
-      "arrow-move",
-    );
+    if (Math.abs(lowX - base.x) < 1e-9 && Math.abs(lowY - base.y) < 1e-9) return;
+    ghost = {
+      instanceId: instance.id,
+      mode: "move",
+      x: lowX,
+      y: lowY,
+      rotation: instance.rotation,
+      startRotation: instance.rotation,
+      baseWidthMm: placement.widthMm,
+      baseHeightMm: placement.heightMm,
+      centerX: lowX + placement.widthMm / 2,
+      centerY: lowY + placement.heightMm / 2,
+      committedRevision: null,
+    };
+    scheduleNudgeCommit();
   }
 
   function handleWindowKeyDown(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+      let handled = false;
+      if (nudgeTimer) {
+        clearTimeout(nudgeTimer);
+        nudgeTimer = null;
+        handled = true;
+      }
+      if (drag) {
+        releasePointerCapture({ pointerId: drag.pointerId });
+        drag = null;
+        guides = { x: null, y: null };
+        handled = true;
+      }
+      if (ghost && ghost.committedRevision === null) {
+        ghost = null;
+        handled = true;
+      }
+      if (handled) event.preventDefault();
+      return;
+    }
     if (!selectedInstance || event.defaultPrevented) return;
     const target = event.target as HTMLElement | null;
     if (
@@ -673,12 +918,11 @@
     moveSelectedInstanceBy(direction[0] * step, direction[1] * step);
   }
 
-  function stepNumberField(
-    event: KeyboardEvent,
-    current: number,
-    apply: (value: number) => void,
-  ): void {
+  function stepNumberField(event: KeyboardEvent, apply: (value: number) => void): void {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const input = event.currentTarget as HTMLInputElement | null;
+    const current = Number(input?.value ?? "");
+    if (!Number.isFinite(current)) return;
     event.preventDefault();
     const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
     const delta =
@@ -802,10 +1046,9 @@
                   class="mono"
                   type="number"
                   step="0.1"
-                  min="0"
                   value={instance.x}
                   oninput={(event) => setInstanceNumber(instance.id, "x", event.currentTarget.value)}
-                  onkeydown={(event) => stepNumberField(event, instance.x, (value) => setInstanceNumber(instance.id, "x", String(value)))}
+                  onkeydown={(event) => stepNumberField(event, (value) => setInstanceNumber(instance.id, "x", String(value)))}
                 />
               </div>
               <div class="field">
@@ -815,10 +1058,9 @@
                   class="mono"
                   type="number"
                   step="0.1"
-                  min="0"
                   value={instance.y}
                   oninput={(event) => setInstanceNumber(instance.id, "y", event.currentTarget.value)}
-                  onkeydown={(event) => stepNumberField(event, instance.y, (value) => setInstanceNumber(instance.id, "y", String(value)))}
+                  onkeydown={(event) => stepNumberField(event, (value) => setInstanceNumber(instance.id, "y", String(value)))}
                 />
               </div>
             </div>
@@ -853,7 +1095,15 @@
       <div class="row" role="group" aria-label="Canvas zoom">
         <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out" aria-label="Zoom out">−</button>
         <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in" aria-label="Zoom in">+</button>
-        <button class="btn small" onclick={() => evalData && !evalData.empty && fitSheet(evalData.widthMm, evalData.heightMm)} title="Fit the sheet into the canvas" aria-label="Fit sheet">Fit</button>
+        <button
+          class="btn small"
+          onclick={() =>
+            evalData &&
+            !evalData.empty &&
+            fitSheet(evalData.widthMm, evalData.heightMm, evalData.contentOriginMm[0], evalData.contentOriginMm[1])}
+          title="Fit the sheet into the canvas"
+          aria-label="Fit sheet"
+        >Fit</button>
       </div>
       <label class="check small" title="Show the grid (independent of snapping)">
         <input type="checkbox" bind:checked={showGrid} /> grid
@@ -879,14 +1129,14 @@
             {/each}
           </svg>
         {/if}
-        {#if visibleSvg && previewSize}
-          <div class="svg-preview-layer world" class:stale={showStale} style={previewWorldStyle}>{@html visibleSvg}</div>
+        {#if visibleSvg && previewInfo}
+          <div class="svg-preview-layer world" class:stale={showStale || ghost !== null} style={previewWorldStyle}>{@html visibleSvg}</div>
         {/if}
         <svg
           bind:this={overlaySvg}
           class="overlay"
           class:panning={panning !== null}
-          class:dragging-piece={drag?.mode === "move"}
+          class:dragging-piece={drag !== null}
           width={stageW}
           height={stageH}
           viewBox={`0 0 ${stageW} ${stageH}`}
@@ -906,8 +1156,8 @@
             </g>
           {/if}
           {#each placementViews as placement (placement.instanceId)}
-            {@const selected = placement.instanceId === app.ui.selectedInstanceId}
-            <g>
+            {@const selected = placement.instanceId === app.ui.selectedInstanceId && !placement.ghosted}
+            <g opacity={placement.ghosted ? 0.32 : 1}>
               <rect
                 x={placement.sx}
                 y={placement.sy}
@@ -944,6 +1194,46 @@
               {/if}
             </g>
           {/each}
+          {#if ghostView}
+            {#if ghostView.mode === "move"}
+              <g pointer-events="none">
+                <rect
+                  x={ghostView.sx}
+                  y={ghostView.sy}
+                  width={ghostView.sw}
+                  height={ghostView.sh}
+                  fill="rgba(37,99,235,0.10)"
+                  stroke="#2563eb"
+                  stroke-width="2"
+                  stroke-dasharray="6,4"
+                />
+                <text x={ghostView.sx} y={ghostView.sy - 8} font-size="12.5" font-weight="700" fill="#1d4ed8">{ghostView.label}</text>
+              </g>
+            {:else}
+              <g pointer-events="none">
+                <g transform={`rotate(${ghostView.angle} ${ghostView.centerSx} ${ghostView.centerSy})`}>
+                  <rect
+                    x={ghostView.centerSx - ghostView.sw / 2}
+                    y={ghostView.centerSy - ghostView.sh / 2}
+                    width={ghostView.sw}
+                    height={ghostView.sh}
+                    fill="rgba(37,99,235,0.10)"
+                    stroke="#2563eb"
+                    stroke-width="2"
+                    stroke-dasharray="6,4"
+                  />
+                </g>
+                <text
+                  x={ghostView.centerSx}
+                  y={ghostView.centerSy - Math.max(ghostView.sw, ghostView.sh) / 2 - 12}
+                  text-anchor="middle"
+                  font-size="12.5"
+                  font-weight="700"
+                  fill="#1d4ed8"
+                >{ghostView.label} · {ghostView.rotationLabel}</text>
+              </g>
+            {/if}
+          {/if}
         </svg>
         {#if !evalData}
           <div class="stage-empty">Waiting for the Python sheet preview…</div>

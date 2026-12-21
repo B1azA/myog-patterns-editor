@@ -74,6 +74,7 @@ class AppState {
   private autosaveTimer: ReturnType<typeof setTimeout> | null = null;
   private evalTimer: ReturnType<typeof setTimeout> | null = null;
   private evalSeq = 0;
+  private immediateEvalNext = false;
   private initialized = false;
 
   async init(): Promise<void> {
@@ -296,11 +297,18 @@ class AppState {
     this.evalSeq += 1;
   }
 
+  /** Request that the next piece evaluation starts without the typing debounce delay. */
+  markNextEvaluationImmediate(): void {
+    this.immediateEvalNext = true;
+  }
+
   schedulePieceEvaluation(): void {
     if (this.evalTimer) clearTimeout(this.evalTimer);
     this.evalTimer = null;
     const engine = this.engine;
     if (!engine || !this.engineReady) return;
+    const immediate = this.immediateEvalNext;
+    this.immediateEvalNext = false;
     const seq = ++this.evalSeq;
     const snapshot = this.snapshot();
     const requestRevision = this.revision;
@@ -342,7 +350,7 @@ class AppState {
         if (error instanceof EngineError && error.code === "not-ready") return;
         this.globalError = { message: errorText(error), code: "engine" };
       }
-    }, 140);
+    }, immediate ? 0 : 140);
   }
 
   // ------------------------------------------------------------ selection --

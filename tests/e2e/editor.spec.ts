@@ -43,15 +43,17 @@ async function buildRectanglePiece(page: Page): Promise<void> {
   await addRectanglePoints(page);
   const points = section(page, "Points");
   await page.locator("#start-point").selectOption({ label: "A" });
+  await page.getByLabel("Connection type").selectOption("line");
+  await page.getByRole("button", { name: "Add connection", exact: true }).click();
   for (const index of [1, 2, 3]) {
-    await page.getByLabel("Connection type").selectOption("line");
-    await page.getByRole("button", { name: "Add connection" }).click();
     await points.getByRole("button", { name: "Use as target" }).nth(index).click();
   }
   await page.getByLabel("Connection type").selectOption("close");
-  await page.getByRole("button", { name: "Add connection" }).click();
+  await points.getByRole("button", { name: "Close here" }).first().click();
   await expect(pieceBadge(page)).toHaveText("valid");
   await expect(page.locator(".error-box")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Add connection", exact: true })).toBeVisible();
 }
 
 async function readDownload(download: Download): Promise<string> {
@@ -64,6 +66,24 @@ async function centerOf(locator: Locator): Promise<{ x: number; y: number; width
   const box = await locator.boundingBox();
   if (!box) throw new Error("Element has no bounding box");
   return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: box.width, height: box.height };
+}
+
+async function rapidKeys(
+  page: Page,
+  key: string,
+  count: number,
+  options: { ctrlKey?: boolean } = {},
+): Promise<void> {
+  await page.evaluate(
+    ({ key, count, ctrlKey }) => {
+      for (let index = 0; index < count; index += 1) {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { key, ctrlKey, bubbles: true, cancelable: true }),
+        );
+      }
+    },
+    { key, count, ctrlKey: options.ctrlKey ?? false },
+  );
 }
 
 test("piece editor: variables, invalid-state resilience, annotations, holes, operations, duplicate and seams", async ({
@@ -166,13 +186,17 @@ test("piece canvas: grid, stable view, pan/zoom, fixed-size points, drag clamp, 
   const bBefore = await centerOf(handles.nth(1));
   const sizeBefore = await centerOf(visualCircles.nth(0));
 
-  // Adding a connection must not move, zoom or refit the canvas.
+  // Adding connections must not move, zoom or refit the canvas.
   const points = section(page, "Points");
   await page.locator("#start-point").selectOption({ label: "A" });
   await page.getByLabel("Connection type").selectOption("line");
-  await page.getByRole("button", { name: "Add connection" }).click();
-  await points.getByRole("button", { name: "Use as target" }).nth(1).click();
-  await page.waitForTimeout(450);
+  const addConnection = page.getByRole("button", { name: "Add connection", exact: true });
+  await addConnection.click();
+  await expect(addConnection).toHaveAttribute("aria-pressed", "true");
+  for (const index of [1, 2, 3]) {
+    await points.getByRole("button", { name: "Use as target" }).nth(index).click();
+  }
+  await page.waitForTimeout(300);
   let aNow = await centerOf(handles.nth(0));
   let bNow = await centerOf(handles.nth(1));
   expect(Math.abs(aNow.x - aBefore.x)).toBeLessThan(0.75);
@@ -180,13 +204,12 @@ test("piece canvas: grid, stable view, pan/zoom, fixed-size points, drag clamp, 
   expect(Math.abs(bNow.x - bBefore.x)).toBeLessThan(0.75);
   expect(Math.abs(bNow.y - bBefore.y)).toBeLessThan(0.75);
 
-  for (const index of [2, 3]) {
-    await page.getByRole("button", { name: "Add connection" }).click();
-    await points.getByRole("button", { name: "Use as target" }).nth(index).click();
-  }
   await page.getByLabel("Connection type").selectOption("close");
-  await page.getByRole("button", { name: "Add connection" }).click();
+  await expect(addConnection).toHaveAttribute("aria-pressed", "true");
+  await points.getByRole("button", { name: "Close here" }).first().click();
   await expect(pieceBadge(page)).toHaveText("valid");
+  await page.keyboard.press("Escape");
+  await expect(addConnection).toHaveAttribute("aria-pressed", "false");
   aNow = await centerOf(handles.nth(0));
   bNow = await centerOf(handles.nth(1));
   expect(Math.abs(aNow.x - aBefore.x)).toBeLessThan(0.75);
@@ -298,29 +321,36 @@ test("piece points: start/last/active colours, cursor icons, arrow keys and glob
   await expect(page.locator("svg.overlay")).toHaveCSS("cursor", "grab");
   await expect(handles.nth(0)).toHaveCSS("cursor", "move");
 
-  // Start point is teal; the last connection target is amber.
+  // Start point is teal; the last connection target is amber. Connection mode
+  // stays active so several targets can be clicked in a row.
   await page.locator("#start-point").selectOption({ label: "A" });
   await expect.poll(() => fillOf(0)).toBe("#1f6f5c");
   await page.getByLabel("Connection type").selectOption("line");
-  await page.getByRole("button", { name: "Add connection" }).click();
+  await page.getByRole("button", { name: "Add connection", exact: true }).click();
   await points.getByRole("button", { name: "Use as target" }).nth(1).click();
   await expect.poll(() => fillOf(1)).toBe("#f59e0b");
   expect(await fillOf(0)).toBe("#1f6f5c");
-  await page.getByRole("button", { name: "Add connection" }).click();
   await points.getByRole("button", { name: "Use as target" }).nth(2).click();
+  await page.keyboard.press("Escape");
   await expect.poll(() => fillOf(2)).toBe("#f59e0b");
   expect(await fillOf(1)).toBe("#ffffff");
 
-  // While dragging, the active point turns red and the cursor is the move icon.
+  // While dragging, the red ghost follows the pointer, the original point is
+  // dimmed and the cursor is the move icon.
   const aBox = await handles.nth(0).boundingBox();
   if (!aBox) throw new Error("Point A handle missing");
+  const ghost = page.locator("svg.overlay .ghost-point");
   await page.mouse.move(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2);
   await page.mouse.down();
   await page.mouse.move(aBox.x + aBox.width / 2 + 28, aBox.y + aBox.height / 2 + 10, { steps: 3 });
-  await expect(handles.nth(0)).toHaveClass(/active/);
-  await expect.poll(() => fillOf(0)).toBe("#e11d48");
+  await expect(ghost).toHaveCount(1);
+  await expect(ghost).toHaveClass(/active/);
+  await expect(ghost.locator("circle.point-dot")).toHaveAttribute("fill", "#e11d48");
+  await expect(handles.nth(0)).toHaveClass(/ghosted/);
+  await expect.poll(() => fillOf(0)).toBe("#e5e7eb");
   await expect(page.locator("svg.overlay")).toHaveCSS("cursor", "move");
   await page.mouse.up();
+  await expect(ghost).toHaveCount(0);
   await expect.poll(() => fillOf(0)).toBe("#1f6f5c");
 
   // Panning shows the grabbing cursor.
@@ -485,6 +515,397 @@ test("sheet and fabric canvas: zoom, grid, clamped dragging, arrow keys and nume
   await expect.poll(async () => Number(await placementY.inputValue())).toBeCloseTo(cellRollY + 1, 4);
   await page.keyboard.press("Control+ArrowUp");
   await expect.poll(async () => Number(await placementY.inputValue())).toBeCloseTo(cellRollY + 1.1, 4);
+});
+
+
+test("piece connection mode is sticky, survives type changes and Escape stops modes", async ({ page }) => {
+  await openApp(page);
+  await addRectanglePoints(page);
+  const points = section(page, "Points");
+  const connections = section(page, "Connections");
+  const handles = page.locator("svg.overlay g.point-handle");
+  const overlay = page.locator("svg.overlay").first();
+  const box = await overlay.boundingBox();
+  if (!box) throw new Error("Overlay canvas is not visible");
+
+  // Add point mode toggles on and Escape switches it off.
+  const addPoint = page.getByRole("button", { name: "+ Add point" });
+  await addPoint.click();
+  await expect(page.getByRole("button", { name: /Adding points/ })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "+ Add point" })).toHaveAttribute("aria-pressed", "false");
+
+  await page.locator("#start-point").selectOption({ label: "A" });
+  await page.getByLabel("Connection type").selectOption("line");
+  const addConnection = page.getByRole("button", { name: "Add connection", exact: true });
+  await addConnection.click();
+  await expect(addConnection).toHaveAttribute("aria-pressed", "true");
+
+  // Clicking a point handle on the canvas adds a connection and keeps the mode active.
+  const bBox = await handles.nth(1).boundingBox();
+  if (!bBox) throw new Error("Point B handle missing");
+  await page.mouse.click(bBox.x + bBox.width / 2, bBox.y + bBox.height / 2);
+  await expect(connections.locator(".card")).toHaveCount(1);
+  await expect(addConnection).toHaveAttribute("aria-pressed", "true");
+
+  // Changing the connection type does not cancel the mode.
+  await page.getByLabel("Connection type").selectOption("close");
+  await expect(addConnection).toHaveAttribute("aria-pressed", "true");
+  await expect(points.getByRole("button", { name: "Close here" }).first()).toBeVisible();
+  await page.getByLabel("Connection type").selectOption("line");
+
+  // Empty canvas creates a new point plus its connection while the mode stays active.
+  await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.5);
+  await expect(handles).toHaveCount(5);
+  await expect(connections.locator(".card")).toHaveCount(2);
+  await expect(addConnection).toHaveAttribute("aria-pressed", "true");
+
+  // Continue clicking existing targets in the same mode, then close the loop.
+  const cBox = await handles.nth(2).boundingBox();
+  const dBox = await handles.nth(3).boundingBox();
+  if (!cBox || !dBox) throw new Error("Rectangle handles missing");
+  await page.mouse.click(cBox.x + cBox.width / 2, cBox.y + cBox.height / 2);
+  await page.mouse.click(dBox.x + dBox.width / 2, dBox.y + dBox.height / 2);
+  await expect(connections.locator(".card")).toHaveCount(4);
+  await page.getByLabel("Connection type").selectOption("close");
+  await expect(addConnection).toHaveAttribute("aria-pressed", "true");
+  const aBox = await handles.nth(0).boundingBox();
+  if (!aBox) throw new Error("Point A handle missing");
+  await page.mouse.click(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2);
+  await expect(connections.locator(".card")).toHaveCount(5);
+  await expect(addConnection).toHaveAttribute("aria-pressed", "true");
+  await expect(pieceBadge(page)).toHaveText("valid");
+
+  // Clicking the toggle again, or pressing Escape, leaves the mode.
+  await addConnection.click();
+  await expect(addConnection).toHaveAttribute("aria-pressed", "false");
+  await addConnection.click();
+  await expect(addConnection).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(addConnection).toHaveAttribute("aria-pressed", "false");
+  await expect(points.getByRole("button", { name: "Use as target" })).toHaveCount(0);
+});
+
+test("piece ghost: drag and rapid nudges are optimistic, single undo step and Escape cancels", async ({ page }) => {
+  await openApp(page);
+  await addRectanglePoints(page);
+  const points = section(page, "Points");
+  const handles = page.locator("svg.overlay g.point-handle");
+  const ghost = page.locator("svg.overlay .ghost-point");
+  const xInput = points.locator('input[aria-label="Point x expression"]').nth(3);
+  const yInput = points.locator('input[aria-label="Point y expression"]').nth(3);
+
+  const dBox = await handles.nth(3).boundingBox();
+  if (!dBox) throw new Error("Point D handle missing");
+  const startX = Number(await xInput.inputValue());
+  const startY = Number(await yInput.inputValue());
+
+  // Escape cancels an in-flight drag without committing anything.
+  await page.mouse.move(dBox.x + dBox.width / 2, dBox.y + dBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dBox.x + dBox.width / 2 + 32, dBox.y + dBox.height / 2 + 16, { steps: 4 });
+  await expect(ghost).toHaveCount(1);
+  await expect(handles.nth(3)).toHaveClass(/ghosted/);
+  expect(Number(await xInput.inputValue())).toBeCloseTo(startX, 4);
+  await page.keyboard.press("Escape");
+  await expect(ghost).toHaveCount(0);
+  await page.mouse.up();
+  await page.waitForTimeout(250);
+  expect(Number(await xInput.inputValue())).toBeCloseTo(startX, 4);
+
+  // Dragging shows the ghost immediately, edits the project only on release and
+  // records a single undo step for the whole gesture.
+  await page.mouse.move(dBox.x + dBox.width / 2, dBox.y + dBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dBox.x + dBox.width / 2 + 42, dBox.y + dBox.height / 2 + 18, { steps: 4 });
+  await expect(ghost).toHaveCount(1);
+  expect(Number(await xInput.inputValue())).toBeCloseTo(startX, 4);
+  await page.mouse.up();
+  await expect
+    .poll(async () => Number(await xInput.inputValue()))
+    .toBeGreaterThan(startX);
+  await expect(ghost).toHaveCount(0);
+  const draggedX = Number(await xInput.inputValue());
+  const draggedY = Number(await yInput.inputValue());
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(async () => Number(await xInput.inputValue())).toBeCloseTo(startX, 4);
+  await expect.poll(async () => Number(await yInput.inputValue())).toBeCloseTo(startY, 4);
+  await expect
+    .poll(async () => (await handles.nth(3).locator("title").textContent()) ?? "")
+    .toContain(`(${startX.toFixed(2)}, ${startY.toFixed(2)})`);
+
+  // Rapid arrow presses accumulate steps in the ghost before one coalesced commit.
+  await handles.nth(3).click();
+  await expect(handles.nth(3)).toHaveClass(/selected/);
+  await rapidKeys(page, "ArrowRight", 4);
+  await expect(ghost).toHaveCount(1);
+  await expect.poll(async () => Number(await xInput.inputValue())).toBeCloseTo(startX + 4, 4);
+  await expect(ghost).toHaveCount(0);
+  await rapidKeys(page, "ArrowUp", 3, { ctrlKey: true });
+  await expect(ghost).toHaveCount(1);
+  await expect.poll(async () => Number(await yInput.inputValue())).toBeCloseTo(startY - 0.3, 4);
+  // Both nudge bursts are coalesced into one history step.
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(async () => Number(await xInput.inputValue())).toBeCloseTo(startX, 4);
+  await expect.poll(async () => Number(await yInput.inputValue())).toBeCloseTo(startY, 4);
+
+  // Escape cancels a pending nudge commit before the pause elapses.
+  await rapidKeys(page, "ArrowRight", 1);
+  await expect(ghost).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(ghost).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(Number(await xInput.inputValue())).toBeCloseTo(startX, 4);
+
+  // Numeric cells read the live DOM value and step with the grid / Ctrl tenths.
+  await xInput.fill("2");
+  await xInput.focus();
+  for (let index = 0; index < 3; index += 1) await page.keyboard.press("ArrowUp");
+  await expect.poll(async () => Number(await xInput.inputValue())).toBeCloseTo(5, 4);
+  await page.keyboard.press("Control+ArrowDown");
+  await expect.poll(async () => Number(await xInput.inputValue())).toBeCloseTo(4.9, 4);
+
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(async () => Number(await xInput.inputValue())).toBeCloseTo(startX, 4);
+  expect(draggedX).not.toBeCloseTo(startX, 4);
+  expect(draggedY).not.toBeCloseTo(startY, 4);
+});
+
+test("sheet: ghost movement and rotation, negative coordinates and all-side growth", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  await page.getByRole("button", { name: /^Sheet/ }).click();
+  await page.getByRole("button", { name: "+ First piece" }).click();
+  await page.getByRole("button", { name: "+ First piece" }).click();
+  await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
+  await page.waitForTimeout(250);
+
+  const leftPanel = page.locator("aside.panel").first();
+  const cards = leftPanel.locator(".card");
+  await expect(cards).toHaveCount(2);
+  const sheetSize = page
+    .locator("dl.kv")
+    .filter({ has: page.locator("dt", { hasText: "Sheet size" }) })
+    .locator("dd")
+    .first();
+  const parseSize = async (): Promise<[number, number]> => {
+    const text = await sheetSize.innerText();
+    const numbers = [...text.matchAll(/-?\d+(?:\.\d+)?/g)].map((match) => Number(match[0]));
+    return [numbers[0], numbers[1]];
+  };
+  // Stack both pieces at the origin first so moving one to negative X/Y grows
+  // the sheet in every direction (width and height both increase).
+  const secondCard = cards.nth(1);
+  await secondCard.locator("button.piece-item").click();
+  const xInput = page.locator('input[id^="inst-x-"]');
+  const yInput = page.locator('input[id^="inst-y-"]');
+  await xInput.fill("0");
+  await yInput.fill("0");
+  // Sheet width = 9 cm piece + 2 * 1.5 cm margin; height also includes the
+  // 2 cm gap and the 5 cm calibration footer.
+  await expect.poll(async () => (await parseSize())[0]).toBeCloseTo(12, 1);
+  await expect.poll(async () => (await parseSize())[1]).toBeCloseTo(17, 1);
+  const beforeSize = await parseSize();
+
+  // Negative X and Y are accepted and grow the sheet left/up as well as right/down.
+  await xInput.fill("-2");
+  await yInput.fill("-1");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+  await expect.poll(async () => (await parseSize())[0]).toBeCloseTo(14, 1);
+  await expect.poll(async () => (await parseSize())[1]).toBeCloseTo(18, 1);
+  expect((await parseSize())[0]).toBeGreaterThan(beforeSize[0]);
+  expect((await parseSize())[1]).toBeGreaterThan(beforeSize[1]);
+
+  // Fit and verify the overlay rectangles align with the SVG sheet content
+  // shifted by the logical content origin (margin 15 mm, logical min -20/-10 mm).
+  await page.getByRole("button", { name: "Fit sheet" }).click();
+  await page.waitForTimeout(200);
+  const previewBox = await page.locator(".svg-preview-layer.world").boundingBox();
+  if (!previewBox) throw new Error("Sheet preview missing");
+  const pieces = page.locator('svg.overlay rect[style*="cursor:move"]');
+  await expect(pieces).toHaveCount(2);
+  const rectBoxes = await Promise.all([0, 1].map(async (index) => (await pieces.nth(index).boundingBox())!));
+  const zoom = previewBox.width / 140; // sheet width is 140 mm with the negative placement
+  const sortedByLeft = [...rectBoxes].sort((a, b) => a.x - b.x);
+  // SVG stroke extends the DOM bounding box by about half a stroke width.
+  expect(Math.abs(sortedByLeft[0].x - previewBox.x - 15 * zoom)).toBeLessThan(1.5);
+  expect(Math.abs(sortedByLeft[1].x - previewBox.x - 35 * zoom)).toBeLessThan(1.5);
+  const sortedByTop = [...rectBoxes].sort((a, b) => a.y - b.y);
+  expect(Math.abs(sortedByTop[0].y - previewBox.y - 15 * zoom)).toBeLessThan(1.5);
+  expect(Math.abs(sortedByTop[1].y - previewBox.y - 25 * zoom)).toBeLessThan(1.5);
+
+  // Ghost drag: only the ghost outline moves before release, then one commit.
+  const ghostRect = page.locator('svg.overlay rect[stroke="#2563eb"]');
+  const preview = page.locator(".svg-preview-layer");
+  const targetBox = sortedByLeft[0];
+  const xBeforeDrag = Number(await xInput.inputValue());
+  await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(targetBox.x + targetBox.width / 2 + 45, targetBox.y + targetBox.height / 2 + 25, { steps: 5 });
+  await expect(ghostRect).toHaveCount(1);
+  await expect(preview).toHaveClass(/stale/);
+  expect(Number(await xInput.inputValue())).toBeCloseTo(xBeforeDrag, 4);
+  await page.keyboard.press("Escape");
+  await expect(ghostRect).toHaveCount(0);
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  expect(Number(await xInput.inputValue())).toBeCloseTo(xBeforeDrag, 4);
+
+  await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(targetBox.x + targetBox.width / 2 + 60, targetBox.y + targetBox.height / 2 + 30, { steps: 6 });
+  await expect(ghostRect).toHaveCount(1);
+  expect(Number(await xInput.inputValue())).toBeCloseTo(xBeforeDrag, 4);
+  await page.mouse.up();
+  await expect.poll(async () => Number(await xInput.inputValue())).not.toBeCloseTo(xBeforeDrag, 4);
+  await expect(ghostRect).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(async () => Number(await xInput.inputValue())).toBeCloseTo(-2, 4);
+  await page.waitForTimeout(350);
+
+  // Rapid nudges accumulate in the ghost and coalesce into one undo step.
+  await secondCard.locator("button.piece-item").click();
+  await rapidKeys(page, "ArrowRight", 3);
+  await expect(ghostRect).toHaveCount(1);
+  await expect.poll(async () => Number(await xInput.inputValue())).toBeCloseTo(1, 4);
+  await rapidKeys(page, "ArrowDown", 3, { ctrlKey: true });
+  await expect(ghostRect).toHaveCount(1);
+  await expect.poll(async () => Number(await yInput.inputValue())).toBeCloseTo(-0.7, 4);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(async () => Number(await xInput.inputValue())).toBeCloseTo(-2, 4);
+  await expect.poll(async () => Number(await yInput.inputValue())).toBeCloseTo(-1, 4);
+  await page.waitForTimeout(350);
+
+  // Escape cancels a pending sheet nudge.
+  await rapidKeys(page, "ArrowRight", 1);
+  await expect(ghostRect).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(ghostRect).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(Number(await xInput.inputValue())).toBeCloseTo(-2, 4);
+
+  // Rotation gesture uses a ghost outline and commits once on release.
+  await page.getByRole("button", { name: "Fit sheet" }).click();
+  await page.waitForTimeout(150);
+  await secondCard.locator("button.piece-item").click();
+  const handle = page.locator('svg.overlay circle[style*="cursor:grab"]');
+  await expect(handle).toHaveCount(1);
+  const handleBox = await handle.boundingBox();
+  if (!handleBox) throw new Error("Sheet rotation handle missing");
+  const rotationInput = page.locator('input[id^="inst-r-"]');
+  const rotationBefore = Number(await rotationInput.inputValue());
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2 + 90, handleBox.y + handleBox.height / 2 + 30, { steps: 6 });
+  await expect(ghostRect).toHaveCount(1);
+  await expect(preview).toHaveClass(/stale/);
+  expect(Number(await rotationInput.inputValue())).toBeCloseTo(rotationBefore, 4);
+  await page.mouse.up();
+  await expect.poll(async () => Number(await rotationInput.inputValue())).not.toBeCloseTo(rotationBefore, 4);
+  await expect(ghostRect).toHaveCount(0);
+  await expect(page.locator(".error-box")).toHaveCount(0);
+});
+
+test("fabric roll: ghost drag and nudge, Escape cancel, clamping and rapid steps", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  await page.getByRole("button", { name: /^Fabric rolls/ }).click();
+  await page.getByRole("button", { name: "Auto layout" }).click();
+  const placements = section(page, "Placements");
+  await expect(placements.locator(".card")).toHaveCount(1);
+  await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
+  await page.waitForTimeout(200);
+
+  const card = placements.locator(".card").first();
+  await card.locator("button.piece-item").click();
+  const inputs = card.locator('input[type="number"]');
+  const placementX = inputs.nth(0);
+  const placementY = inputs.nth(1);
+  const startX = Number(await placementX.inputValue());
+  const startY = Number(await placementY.inputValue());
+
+  const preview = page.locator(".svg-preview-layer");
+  const ghostRect = page.locator('svg.overlay rect[stroke="#2563eb"]');
+  const pieceRect = page.locator('svg.overlay rect[style*="cursor:move"]').first();
+  const initial = await pieceRect.boundingBox();
+  if (!initial) throw new Error("Roll placement rectangle missing");
+
+  // Ghost drag does not change the stored placement until release.
+  await page.mouse.move(initial.x + initial.width / 2, initial.y + initial.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(initial.x + initial.width / 2 + 40, initial.y + initial.height / 2 + 30, { steps: 5 });
+  await expect(ghostRect).toHaveCount(1);
+  await expect(preview).toHaveClass(/stale/);
+  expect(Number(await placementY.inputValue())).toBeCloseTo(startY, 4);
+  await page.mouse.up();
+  await expect.poll(async () => Number(await placementY.inputValue())).not.toBeCloseTo(startY, 4);
+  await expect(ghostRect).toHaveCount(0);
+  await expect.poll(async () => Number(await placementX.inputValue())).not.toBeCloseTo(startX, 4);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(async () => Number(await placementY.inputValue())).toBeCloseTo(startY, 4);
+  await expect.poll(async () => Number(await placementX.inputValue())).toBeCloseTo(startX, 4);
+  await page.waitForTimeout(350);
+
+  // Escape cancels an in-flight roll drag.
+  const reset = await pieceRect.boundingBox();
+  if (!reset) throw new Error("Roll placement rectangle missing after undo");
+  await page.mouse.move(reset.x + reset.width / 2, reset.y + reset.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(reset.x + reset.width / 2 + 30, reset.y + reset.height / 2 + 20, { steps: 4 });
+  await expect(ghostRect).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(ghostRect).toHaveCount(0);
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  expect(Number(await placementY.inputValue())).toBeCloseTo(startY, 4);
+
+  // Rapid body nudges accumulate in the ghost and coalesce into one undo entry.
+  await card.locator("button.piece-item").click();
+  await rapidKeys(page, "ArrowDown", 3);
+  await expect(ghostRect).toHaveCount(1);
+  await expect.poll(async () => Number(await placementY.inputValue())).toBeCloseTo(startY + 3, 4);
+  await rapidKeys(page, "ArrowRight", 2, { ctrlKey: true });
+  await expect(ghostRect).toHaveCount(1);
+  await expect.poll(async () => Number(await placementX.inputValue())).toBeCloseTo(startX + 0.2, 4);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(async () => Number(await placementY.inputValue())).toBeCloseTo(startY, 4);
+  await expect.poll(async () => Number(await placementX.inputValue())).toBeCloseTo(startX, 4);
+  await page.waitForTimeout(350);
+
+  // Escape cancels a pending nudge.
+  await rapidKeys(page, "ArrowDown", 1);
+  await expect(ghostRect).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(ghostRect).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(Number(await placementY.inputValue())).toBeCloseTo(startY, 4);
+
+  // Rotation handle also previews with a ghost and commits once on release.
+  await card.locator("button.piece-item").click();
+  const rotationInput = inputs.nth(2);
+  const rotationStart = Number(await rotationInput.inputValue());
+  const handle = page.locator('svg.overlay circle[style*="cursor:grab"]');
+  await expect(handle).toHaveCount(1);
+  const handleBox = await handle.boundingBox();
+  if (!handleBox) throw new Error("Roll rotation handle missing");
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2 + 90, handleBox.y + handleBox.height / 2 + 30, { steps: 6 });
+  await expect(ghostRect).toHaveCount(1);
+  await expect(preview).toHaveClass(/stale/);
+  expect(Number(await rotationInput.inputValue())).toBeCloseTo(rotationStart, 4);
+  await page.mouse.up();
+  await expect.poll(async () => Number(await rotationInput.inputValue())).not.toBeCloseTo(rotationStart, 4);
+  await expect(ghostRect).toHaveCount(0);
+
+  // Numeric cells step from the live DOM value.
+  await placementY.focus();
+  const cellStart = Number(await placementY.inputValue());
+  for (let index = 0; index < 3; index += 1) await page.keyboard.press("ArrowUp");
+  await expect.poll(async () => Number(await placementY.inputValue())).toBeCloseTo(cellStart + 3, 4);
+  await page.keyboard.press("Control+ArrowUp");
+  await expect.poll(async () => Number(await placementY.inputValue())).toBeCloseTo(cellStart + 3.1, 4);
+  await expect(page.locator(".error-box")).toHaveCount(0);
 });
 
 test("project files: save, new, load, validation errors and autosave restore", async ({ page }) => {

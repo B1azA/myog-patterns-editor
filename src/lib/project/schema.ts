@@ -241,8 +241,8 @@ const sheetInstanceSchema = z
   .object({
     id: z.string().min(1),
     pieceId: z.string().min(1),
-    x: nonNegativeNumber,
-    y: nonNegativeNumber,
+    x: finiteNumber,
+    y: finiteNumber,
     rotation: finiteNumber,
     mirror: z.boolean(),
   })

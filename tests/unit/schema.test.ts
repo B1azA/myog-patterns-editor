@@ -159,16 +159,20 @@ describe("project schema and validation", () => {
     expect(joined).toMatch(/seams\[0\]\.bPieceId/);
   });
 
-  it("allows incomplete pieces but rejects invalid numeric fields", () => {
+  it("allows negative sheet coordinates but rejects invalid numeric fields", () => {
     const project = createDefaultProject("cm");
     expect(validateProject(project).ok).toBe(true);
-    project.sheet.instances.push({ id: "s", pieceId: project.pieces[0].id, x: -1, y: 0, rotation: 0, mirror: false });
+    project.sheet.instances.push({ id: "s", pieceId: project.pieces[0].id, x: -1, y: -2, rotation: 0, mirror: false });
+    expect(validateProject(project).ok).toBe(true);
+    project.sheet.instances[0].x = Number.NaN;
     project.rolls[0].width = 0;
+    project.rolls[0].placements.push({ id: "rp", pieceId: project.pieces[0].id, x: -1, y: 0, rotation: 0, mirror: false });
     const result = validateProject(project);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.errors.some((error) => error.includes("sheet.instances.0.x"))).toBe(true);
       expect(result.errors.some((error) => error.includes("rolls.0.width"))).toBe(true);
+      expect(result.errors.some((error) => error.includes("rolls.0.placements.0.x"))).toBe(true);
     }
   });
 

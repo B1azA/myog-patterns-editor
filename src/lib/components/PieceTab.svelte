@@ -53,8 +53,15 @@
   let gridStep = $state(1);
   let selectedPointId = $state<string | null>(null);
   let connectionType = $state<ConnectionType>("line");
-  let pendingType = $state<ConnectionType | null>(null);
+  let connectionMode = $state(false);
   let newOperationType = $state<OperationType>("add_notch");
+  let ghost = $state<{
+    pointId: string;
+    x: number;
+    y: number;
+    committedRevision: number | null;
+  } | null>(null);
+  let nudgeTimer: ReturnType<typeof setTimeout> | null = null;
 
   let viewedPieceId: string | null = null;
   let pendingInitialFit = false;
@@ -95,10 +102,14 @@
   const displayUnit = $derived(app.project.displayUnit);
   const scale = $derived(view.zoom * baseFactor);
 
+  const displayWorldPoints = $derived.by<WorldPoint[]>(() =>
+    ghost ? worldPoints.map((point) => (point.id === ghost!.pointId ? { ...point, x: ghost!.x, y: ghost!.y } : point)) : worldPoints,
+  );
+
   const startPoint = $derived.by<WorldPoint | null>(() => {
     const startId = piece?.start.pointId;
     if (!startId) return null;
-    return worldPoints.find((item) => item.id === startId) ?? null;
+    return displayWorldPoints.find((item) => item.id === startId) ?? null;
   });
 
   const lastTargetPointId = $derived.by<string | null>(() => {
@@ -112,13 +123,15 @@
 
   const sketchSegments = $derived.by(() => {
     const segments: { x1: number; y1: number; x2: number; y2: number }[] = [];
-    if (!piece || !evaluation || evaluation.ok) return segments;
+    if (!piece) return segments;
+    const showSketch = ghost !== null || (!!evaluation && !evaluation.ok);
+    if (!showSketch) return segments;
     let current: WorldPoint | null = startPoint;
     for (const connection of piece.connections) {
       const target =
         connection.type === "close"
           ? startPoint
-          : (worldPoints.find((item) => item.id === connection.toPointId) ?? null);
+          : (displayWorldPoints.find((item) => item.id === connection.toPointId) ?? null);
       if (current && target) {
         segments.push({ x1: current.x, y1: current.y, x2: target.x, y2: target.y });
       }
@@ -129,17 +142,17 @@
 
   const pointViews = $derived.by(() =>
     worldPoints.map((point) => {
+      const isGhosted = point.id === ghost?.pointId;
       const isStart = point.id === piece?.start.pointId;
       const isLast = !isStart && point.id === lastTargetPointId;
-      const isSelected = point.id === selectedPointId;
-      const isDragging = point.id === dragging?.pointId;
+      const isSelected = point.id === selectedPointId && !isGhosted;
       let fill = "#ffffff";
       let stroke = "#1f6f5c";
       let textColor = "#17372e";
-      if (isDragging) {
-        fill = "#e11d48";
-        stroke = "#9f1239";
-        textColor = "#9f1239";
+      if (isGhosted) {
+        fill = "#e5e7eb";
+        stroke = "#9ca3af";
+        textColor = "#9ca3af";
       } else if (isStart) {
         fill = "#1f6f5c";
         stroke = "#0f3f34";
@@ -148,7 +161,7 @@
         fill = "#f59e0b";
         stroke = "#92400e";
         textColor = "#92400e";
-      } else if (pendingType) {
+      } else if (connectionMode) {
         fill = "#bfe3d7";
         stroke = "#1f6f5c";
       }
@@ -159,13 +172,27 @@
         isStart,
         isLast,
         isSelected,
-        isDragging,
+        isGhosted,
         fill,
         stroke,
         textColor,
       };
     }),
   );
+
+  const ghostView = $derived.by(() => {
+    if (!ghost) return null;
+    const basePoint = worldPoints.find((point) => point.id === ghost!.pointId);
+    const name = basePoint?.name ?? piece?.points.find((point) => point.id === ghost!.pointId)?.name ?? "?";
+    return {
+      id: ghost.pointId,
+      name,
+      x: ghost.x,
+      y: ghost.y,
+      sx: stageW / 2 + (ghost.x - view.centerX) * scale,
+      sy: stageH / 2 + (ghost.y - view.centerY) * scale,
+    };
+  });
 
   const sketchViews = $derived.by(() =>
     sketchSegments.map((segment) => ({
@@ -309,7 +336,7 @@
   }
 
   function fitPiece(): void {
-    fitToPoints(worldPoints);
+    fitToPoints(displayWorldPoints);
   }
 
   function revealPoint(point: { x: number; y: number }): void {
@@ -370,7 +397,12 @@
       pendingInitialFit = false;
       pendingRevealPointId = null;
       selectedPointId = null;
-      pendingType = null;
+      connectionMode = false;
+      if (nudgeTimer) {
+        clearTimeout(nudgeTimer);
+        nudgeTimer = null;
+      }
+      ghost = null;
       addPointMode = false;
       panning = null;
       dragging = null;
@@ -424,6 +456,13 @@
     const point = app.pieceEvals[id]?.evaluatedPoints?.find((item) => item.id === pointId);
     pendingRevealPointId = null;
     if (point && stageW > 0 && stageH > 0) revealPoint(point);
+  });
+
+  $effect(() => {
+    const revision = app.lastEvaluatedRevision;
+    if (ghost && ghost.committedRevision !== null && revision >= ghost.committedRevision) {
+      ghost = null;
+    }
   });
 
   // -------------------------------------------------------------- editing --
@@ -561,6 +600,7 @@
       draft.points = draft.points.filter((item) => item.id !== id);
     });
     if (selectedPointId === id) selectedPointId = null;
+    if (ghost?.pointId === id) ghost = null;
   }
 
   function addPointAt(baseX: number, baseY: number): string | null {
@@ -583,29 +623,24 @@
     }
   }
 
-  function finishPendingConnection(targetId: string): void {
-    const type = pendingType;
-    if (!type) return;
+  function addConnectionToTarget(targetId: string | null): void {
+    const type = connectionType;
     editPiece((draft) => {
-      draft.connections.push(mut.createConnection(type, targetId));
+      draft.connections.push(mut.createConnection(type, type === "close" ? null : targetId));
     });
-    pendingType = null;
   }
 
-  function beginAddConnection(): void {
+  function toggleConnectionMode(): void {
     if (!piece) return;
-    if (connectionType === "close") {
-      editPiece((draft) => {
-        draft.connections.push(mut.createConnection("close", null));
-      });
-      pendingType = null;
+    if (connectionMode) {
+      connectionMode = false;
       return;
     }
     if (piece.points.length === 0) {
       app.notify("Add at least one point first: enable “Add point” and click the canvas.", "error");
       return;
     }
-    pendingType = connectionType;
+    connectionMode = true;
     addPointMode = false;
   }
 
@@ -629,9 +664,10 @@
       return;
     }
     if (event.button !== 0) return;
-    if (pendingType) {
+    if (connectionMode) {
+      if (connectionType === "close") return;
       const coords = clientToBase(event.clientX, event.clientY);
-      const type = pendingType;
+      const type = connectionType;
       let createdId: string | null = null;
       editPiece((draft) => {
         const created = mut.createPoint(draft, cleanNumber(coords.x), cleanNumber(coords.y));
@@ -639,7 +675,6 @@
         createdId = created.id;
         draft.connections.push(mut.createConnection(type, created.id));
       });
-      pendingType = null;
       if (createdId) {
         selectedPointId = createdId;
         app.notify("Point created and connection added.", "info");
@@ -656,15 +691,35 @@
     startPan(event);
   }
 
+  function flushPendingGhost(): void {
+    if (nudgeTimer) {
+      clearTimeout(nudgeTimer);
+      nudgeTimer = null;
+    }
+    if (!dragging && ghost && ghost.committedRevision === null) {
+      const authoritative = worldPoints.find((item) => item.id === ghost!.pointId);
+      if (
+        authoritative &&
+        Math.abs(ghost.x - authoritative.x) < 1e-9 &&
+        Math.abs(ghost.y - authoritative.y) < 1e-9
+      ) {
+        ghost = null;
+        return;
+      }
+      commitGhostPoint(ghost, `point-nudge:${ghost.pointId}`);
+    }
+  }
+
   function handlePointPointerDown(event: PointerEvent, pointId: string): void {
     event.stopPropagation();
     if (event.button !== 0) return;
-    if (pendingType) {
+    flushPendingGhost();
+    if (connectionMode) {
       selectedPointId = pointId;
-      finishPendingConnection(pointId);
+      addConnectionToTarget(pointId);
       return;
     }
-    const point = worldPoints.find((item) => item.id === pointId);
+    const point = displayWorldPoints.find((item) => item.id === pointId);
     if (!point) return;
     selectedPointId = pointId;
     event.preventDefault();
@@ -684,6 +739,7 @@
       minY: view.centerY - Math.max(0, halfH),
       maxY: view.centerY + Math.max(0, halfH),
     };
+    ghost = { pointId, x: point.x, y: point.y, committedRevision: null };
     overlaySvg?.setPointerCapture?.(event.pointerId);
   }
 
@@ -707,11 +763,11 @@
     // A mouse drag cannot leave the visible canvas; pan or zoom out instead.
     x = clamp(x, dragging.minX, dragging.maxX);
     y = clamp(y, dragging.minY, dragging.maxY);
-    patchPoint(
-      dragging.pointId,
-      { x: cleanNumber(roundClean(x, 4)), y: cleanNumber(roundClean(y, 4)) },
-      "xy",
-    );
+    const nx = roundClean(x, 4);
+    const ny = roundClean(y, 4);
+    if (!ghost || ghost.pointId !== dragging.pointId || ghost.x !== nx || ghost.y !== ny) {
+      ghost = { pointId: dragging.pointId, x: nx, y: ny, committedRevision: null };
+    }
   }
 
   function releasePointerCapture(event: PointerEvent): void {
@@ -722,6 +778,33 @@
     }
   }
 
+  function commitGhostPoint(
+    current: { pointId: string; x: number; y: number },
+    coalesceKey: string | null,
+  ): void {
+    const x = roundClean(current.x, 4);
+    const y = roundClean(current.y, 4);
+    const xText = cleanNumber(x);
+    const yText = cleanNumber(y);
+    app.markNextEvaluationImmediate();
+    editPiece(
+      (draft) => {
+        const point = draft.points.find((item) => item.id === current.pointId);
+        if (point) {
+          point.x = xText;
+          point.y = yText;
+        }
+      },
+      coalesceKey ? { coalesce: coalesceKey } : {},
+    );
+    ghost = {
+      pointId: current.pointId,
+      x,
+      y,
+      committedRevision: app.revision,
+    };
+  }
+
   function handlePointerUp(event: PointerEvent): void {
     if (panning && panning.pointerId === event.pointerId) {
       releasePointerCapture(event);
@@ -730,23 +813,87 @@
     }
     if (!dragging || dragging.pointerId !== event.pointerId) return;
     releasePointerCapture(event);
+    const finished = dragging;
     dragging = null;
-    app.endCoalesce();
+    if (ghost && ghost.pointId === finished.pointId) {
+      if (
+        Math.abs(ghost.x - finished.startBaseX) > 1e-9 ||
+        Math.abs(ghost.y - finished.startBaseY) > 1e-9
+      ) {
+        commitGhostPoint(ghost, null);
+      } else {
+        ghost = null;
+      }
+    }
+  }
+
+  function scheduleNudgeCommit(): void {
+    if (nudgeTimer) clearTimeout(nudgeTimer);
+    nudgeTimer = setTimeout(() => {
+      nudgeTimer = null;
+      if (!ghost || ghost.committedRevision !== null) return;
+      const authoritative = worldPoints.find((item) => item.id === ghost!.pointId);
+      if (
+        authoritative &&
+        Math.abs(ghost.x - authoritative.x) < 1e-9 &&
+        Math.abs(ghost.y - authoritative.y) < 1e-9
+      ) {
+        ghost = null;
+        return;
+      }
+      commitGhostPoint(ghost, `point-nudge:${ghost.pointId}`);
+    }, 180);
   }
 
   function moveSelectedPointBy(dxBase: number, dyBase: number): void {
     if (!selectedPointId) return;
-    const point = worldPoints.find((item) => item.id === selectedPointId);
-    if (!point) return;
+    const base =
+      ghost && ghost.pointId === selectedPointId
+        ? ghost
+        : worldPoints.find((item) => item.id === selectedPointId);
+    if (!base) return;
     const currentScale = scale;
     const halfW = Math.max(0, stageW / 2 / currentScale - DRAG_EDGE_INSET / currentScale);
     const halfH = Math.max(0, stageH / 2 / currentScale - DRAG_EDGE_INSET / currentScale);
-    const x = clamp(point.x + dxBase, view.centerX - halfW, view.centerX + halfW);
-    const y = clamp(point.y + dyBase, view.centerY - halfH, view.centerY + halfH);
-    patchPoint(selectedPointId, { x: cleanNumber(roundClean(x, 4)), y: cleanNumber(roundClean(y, 4)) }, "xy");
+    const x = roundClean(clamp(base.x + dxBase, view.centerX - halfW, view.centerX + halfW), 4);
+    const y = roundClean(clamp(base.y + dyBase, view.centerY - halfH, view.centerY + halfH), 4);
+    if (Math.abs(x - base.x) < 1e-9 && Math.abs(y - base.y) < 1e-9) return;
+    ghost = { pointId: selectedPointId, x, y, committedRevision: null };
+    scheduleNudgeCommit();
   }
 
   function handleWindowKeyDown(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+      let handled = false;
+      if (connectionMode) {
+        connectionMode = false;
+        handled = true;
+      }
+      if (addPointMode) {
+        addPointMode = false;
+        handled = true;
+      }
+      if (nudgeTimer) {
+        clearTimeout(nudgeTimer);
+        nudgeTimer = null;
+        handled = true;
+      }
+      if (dragging) {
+        try {
+          overlaySvg?.releasePointerCapture?.(dragging.pointerId);
+        } catch {
+          // Ignore already released capture.
+        }
+        dragging = null;
+        handled = true;
+      }
+      if (ghost && ghost.committedRevision === null) {
+        ghost = null;
+        handled = true;
+      }
+      if (handled) event.preventDefault();
+      return;
+    }
     if (!piece || !selectedPointId || event.defaultPrevented) return;
     const target = event.target as HTMLElement | null;
     if (
@@ -772,13 +919,10 @@
     moveSelectedPointBy(direction[0] * step, direction[1] * step);
   }
 
-  function stepExpressionInput(
-    event: KeyboardEvent,
-    rawValue: string,
-    apply: (value: string) => void,
-  ): void {
+  function stepExpressionInput(event: KeyboardEvent, apply: (value: string) => void): void {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    const text = rawValue.trim();
+    const input = event.currentTarget as HTMLInputElement | null;
+    const text = (input?.value ?? "").trim();
     if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(text)) return;
     const current = Number(text);
     if (!Number.isFinite(current)) return;
@@ -1132,19 +1276,34 @@
   <!-- center: preview + canvas -->
   <section class="center-col">
     <div class="toolbar-row">
-      <button class="btn" class:primary={addPointMode} onclick={() => { addPointMode = !addPointMode; if (addPointMode) pendingType = null; }} disabled={!piece} title="Click empty canvas to add named points">
+      <button
+        class="btn"
+        class:primary={addPointMode}
+        onclick={() => {
+          addPointMode = !addPointMode;
+          if (addPointMode) connectionMode = false;
+        }}
+        disabled={!piece}
+        title="Click empty canvas to add named points (Esc stops)"
+        aria-pressed={addPointMode}
+      >
         {addPointMode ? "Adding points…" : "+ Add point"}
       </button>
-      <select bind:value={connectionType} aria-label="Connection type" style="min-width:150px">
+      <select bind:value={connectionType} aria-label="Connection type" style="min-width:150px" title="Connection type; can be changed while adding connections">
         {#each connectionTypes as option (option.value)}
           <option value={option.value}>{option.label}</option>
         {/each}
       </select>
-      <button class="btn" onclick={beginAddConnection} disabled={!piece}>Add connection</button>
-      {#if pendingType}
-        <span class="badge warn">Pick target for {pendingType}: click a point, its row, or empty canvas</span>
-        <button class="btn small" onclick={() => (pendingType = null)}>Cancel</button>
-      {/if}
+      <button
+        class="btn"
+        class:primary={connectionMode}
+        onclick={toggleConnectionMode}
+        disabled={!piece}
+        aria-pressed={connectionMode}
+        title="Stays active so you can click several target points; click again or press Esc to stop"
+      >
+        Add connection
+      </button>
       <span class="spacer"></span>
       <div class="row" role="group" aria-label="Canvas zoom">
         <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out" aria-label="Zoom out">−</button>
@@ -1174,12 +1333,12 @@
           </svg>
         {/if}
         {#if validPreview}
-          <div class="svg-preview-layer world" style={previewWorldStyle}>{@html validPreview.svg}</div>
+          <div class="svg-preview-layer world" class:stale={ghost !== null} style={previewWorldStyle}>{@html validPreview.svg}</div>
         {/if}
         <svg
           bind:this={overlaySvg}
           class="overlay"
-          class:pointer={addPointMode || pendingType !== null}
+          class:pointer={addPointMode || connectionMode}
           class:panning={panning !== null}
           class:dragging-point={dragging !== null}
           width={stageW}
@@ -1190,46 +1349,56 @@
           onpointercancel={handlePointerUp}
         >
           <rect x="0" y="0" width={stageW} height={stageH} fill="transparent" onpointerdown={handleBackgroundPointerDown} />
-          {#if piece && evaluation && !evaluation.ok}
+          {#if sketchViews.length > 0}
             <g class="sketch" pointer-events="none">
               {#each sketchViews as segment, index (index)}
-                <line x1={segment.x1} y1={segment.y1} x2={segment.x2} y2={segment.y2} stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 4" stroke-linecap="round" />
+                <line x1={segment.x1} y1={segment.y1} x2={segment.x2} y2={segment.y2} stroke={ghost ? "#2563eb" : "#64748b"} stroke-width="1.6" stroke-dasharray="6 4" stroke-linecap="round" />
               {/each}
             </g>
           {/if}
           {#each pointViews as point (point.id)}
             <g
               class="point-handle"
-              class:target={pendingType !== null}
+              class:target={connectionMode}
+              class:ghosted={point.isGhosted}
               class:start={point.isStart}
               class:last={point.isLast}
               class:selected={point.isSelected}
-              class:active={point.isDragging}
+              opacity={point.isGhosted ? 0.45 : 1}
               transform={`translate(${point.sx} ${point.sy})`}
               onpointerdown={(event) => handlePointPointerDown(event, point.id)}
             >
               <title>{point.name}: ({point.x.toFixed(2)}, {point.y.toFixed(2)}) {baseUnit}</title>
               {#if point.isSelected}
-                <circle r="11.5" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-dasharray={point.isDragging ? undefined : "3 2"} pointer-events="none" />
+                <circle r="11.5" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-dasharray="3 2" pointer-events="none" />
               {/if}
               <circle r="12" fill="transparent" />
-              <circle
-                class="point-dot"
-                r={point.isDragging ? 7.6 : 6.5}
-                fill={point.fill}
-                stroke={point.stroke}
-                stroke-width={point.isDragging ? 2.8 : 2.4}
-              />
+              <circle class="point-dot" r="6.5" fill={point.fill} stroke={point.stroke} stroke-width="2.4" />
               <text
                 x="11"
                 y="-9"
                 font-size="13"
-                font-weight={point.isDragging || point.isSelected ? 800 : 700}
+                font-weight={point.isSelected ? 800 : 700}
                 fill={point.textColor}
                 style="pointer-events:none; user-select:none; paint-order:stroke; stroke:#ffffff; stroke-width:3px; stroke-linejoin:round;"
               >{point.name}</text>
             </g>
           {/each}
+          {#if ghostView}
+            <g class="ghost-point active selected" transform={`translate(${ghostView.sx} ${ghostView.sy})`} pointer-events="none">
+              <title>{ghostView.name}: ({ghostView.x.toFixed(2)}, {ghostView.y.toFixed(2)}) {baseUnit}</title>
+              <circle r="11.5" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-dasharray="3 2" />
+              <circle class="point-dot" r="7.6" fill="#e11d48" stroke="#9f1239" stroke-width="2.8" />
+              <text
+                x="11"
+                y="-9"
+                font-size="13"
+                font-weight="800"
+                fill="#9f1239"
+                style="user-select:none; paint-order:stroke; stroke:#ffffff; stroke-width:3px; stroke-linejoin:round;"
+              >{ghostView.name}</text>
+            </g>
+          {/if}
         </svg>
         {#if !piece}
           <div class="stage-empty">Select or create a piece in the left panel.</div>
@@ -1269,7 +1438,15 @@
         {/if}
         {#if piece}
           <div class="stage-note">
-            drag empty canvas (or middle mouse) to pan · wheel to zoom · y grows downward · {#if showGrid}grid {gridStep} {baseUnit} · {/if}arrows move selected point ({baseUnit}) · points: start green, last amber, active red
+            {#if connectionMode}
+              {connectionType === "close"
+                ? "Connection mode: close — click a point to close · Esc stops"
+                : `Connection mode: ${connectionType} — click target points or empty canvas · Esc stops`}
+            {:else if addPointMode}
+              Add point mode: click empty canvas to add points · Esc stops
+            {:else}
+              drag empty canvas (or middle mouse) to pan · wheel to zoom · y grows downward · {#if showGrid}grid {gridStep} {baseUnit} · {/if}arrows move selected point ({baseUnit}) · points: start green, last amber, active red
+            {/if}
           </div>
         {/if}
       </div>
@@ -1392,7 +1569,7 @@
               <span class="muted tiny">or use “+ Add point” and click the canvas. Drag handles to move points.</span>
             </div>
             {#each piece.points as point, index (point.id)}
-              <div class="card" class:selected={pendingType !== null || selectedPointId === point.id} onclick={() => (selectedPointId = point.id)}>
+              <div class="card" class:selected={connectionMode || selectedPointId === point.id} onclick={() => (selectedPointId = point.id)}>
                 <div class="row wrap">
                   <input
                     class="mono"
@@ -1407,7 +1584,7 @@
                     aria-label="Point x expression"
                     value={point.x}
                     oninput={(event) => patchPoint(point.id, { x: event.currentTarget.value }, "x")}
-                    onkeydown={(event) => stepExpressionInput(event, point.x, (value) => patchPoint(point.id, { x: value }, "x"))}
+                    onkeydown={(event) => stepExpressionInput(event, (value) => patchPoint(point.id, { x: value }, "x"))}
                   />
                   <span class="muted">y</span>
                   <input
@@ -1415,14 +1592,16 @@
                     aria-label="Point y expression"
                     value={point.y}
                     oninput={(event) => patchPoint(point.id, { y: event.currentTarget.value }, "y")}
-                    onkeydown={(event) => stepExpressionInput(event, point.y, (value) => patchPoint(point.id, { y: value }, "y"))}
+                    onkeydown={(event) => stepExpressionInput(event, (value) => patchPoint(point.id, { y: value }, "y"))}
                   />
                 </div>
                 <div class="row wrap mt" style="justify-content:space-between">
                   <span class="muted tiny">#{index + 1}{point.name ? ` · ${point.name}` : ""}</span>
                   <div class="row">
-                    {#if pendingType !== null}
-                      <button class="btn small primary" onclick={() => finishPendingConnection(point.id)}>Use as target</button>
+                    {#if connectionMode}
+                      <button class="btn small primary" onclick={(event) => { event.stopPropagation(); addConnectionToTarget(point.id); }}>
+                        {connectionType === "close" ? "Close here" : "Use as target"}
+                      </button>
                     {/if}
                     <button
                       class="btn small danger"

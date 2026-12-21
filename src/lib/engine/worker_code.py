@@ -822,7 +822,15 @@ def _build_sheet(project: dict):
         except (ValueError, TypeError) as exc:
             errors.append({"path": ipath, "message": str(exc), "code": "library"})
             continue
-        added.append({"instanceId": instance["id"], "pieceId": piece["id"], "label": placed_result.label})
+        added.append(
+            {
+                "instanceId": instance["id"],
+                "pieceId": piece["id"],
+                "label": placed_result.label,
+                "x": instance["x"],
+                "y": instance["y"],
+            }
+        )
         for warning in result.warnings:
             warnings.append(f"{placed_result.label}: {warning}")
     mp.set_units(project["unit"])
@@ -842,6 +850,7 @@ def evaluate_sheet(payload: dict) -> dict:
             "heightMm": 0.0,
             "contentWidthMm": 0.0,
             "contentHeightMm": 0.0,
+            "contentOriginMm": [0.0, 0.0],
             "marginMm": 0.0,
             "gapMm": 0.0,
             "placements": [],
@@ -861,6 +870,7 @@ def evaluate_sheet(payload: dict) -> dict:
             "heightMm": 0.0,
             "contentWidthMm": 0.0,
             "contentHeightMm": 0.0,
+            "contentOriginMm": [margin_mm, margin_mm],
             "marginMm": margin_mm,
             "gapMm": gap_mm,
             "placements": [],
@@ -875,6 +885,9 @@ def evaluate_sheet(payload: dict) -> dict:
     placed, sheet_w, sheet_h, content_w, content_h = sheet._layout()
     svg = sheet.to_svg()
     mp.set_units(project["unit"])
+    first_low = placed[0].low + placed[0].shift
+    content_origin_x = float(first_low[0]) - float(mp.to_mm(float(added[0]["x"])))
+    content_origin_y = float(first_low[1]) - float(mp.to_mm(float(added[0]["y"])))
     placements = []
     material_area = 0.0
     for item, instance in zip(placed, added):
@@ -900,6 +913,7 @@ def evaluate_sheet(payload: dict) -> dict:
         "heightMm": float(sheet_h),
         "contentWidthMm": float(content_w),
         "contentHeightMm": float(content_h),
+        "contentOriginMm": [content_origin_x, content_origin_y],
         "marginMm": margin_mm,
         "gapMm": gap_mm,
         "placements": placements,

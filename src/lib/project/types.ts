@@ -356,6 +356,8 @@ export interface SheetEval {
   heightMm: number;
   contentWidthMm: number;
   contentHeightMm: number;
+  /** Position of the logical content origin inside the sheet SVG, in millimetres. */
+  contentOriginMm: [number, number];
   marginMm: number;
   gapMm: number;
   placements: SheetPlacementEval[];
