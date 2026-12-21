@@ -128,6 +128,20 @@
     return `left:${left}px;top:${top}px;width:${pageW * view.zoom}px;height:${pageH * view.zoom}px;`;
   });
 
+  const paperBorderView = $derived.by(() => {
+    const size = previewSize;
+    if (!visibleSvg || !size || stageW < 2 || stageH < 2) return null;
+    const widthMm = roll ? rollWidthMm : size.widthMm;
+    const heightMm = Math.max(size.lengthMm, 1);
+    const x = stageW / 2 - view.centerX * view.zoom;
+    const y = stageH / 2 - view.centerY * view.zoom;
+    const x0 = Math.round(x);
+    const y0 = Math.round(y);
+    const x1 = Math.round(x + widthMm * view.zoom);
+    const y1 = Math.round(y + heightMm * view.zoom);
+    return { x: x0 - 1, y: y0 - 1, width: x1 - x0 + 2, height: y1 - y0 + 2 };
+  });
+
   const placementViews = $derived.by(() =>
     (currentEval?.placements ?? []).map((placement) => ({
       ...placement,
@@ -1253,6 +1267,20 @@
           onpointercancel={handlePointerUp}
         >
           <rect x="0" y="0" width={stageW} height={stageH} fill="transparent" onpointerdown={handleBackgroundPointerDown} />
+          {#if paperBorderView}
+            <rect
+              class="paper-border"
+              x={paperBorderView.x}
+              y={paperBorderView.y}
+              width={paperBorderView.width}
+              height={paperBorderView.height}
+              fill="none"
+              stroke="var(--paper-border)"
+              stroke-width="2"
+              shape-rendering="crispEdges"
+              pointer-events="none"
+            />
+          {/if}
           {#if rollRect}
             <rect
               class="roll-outline"

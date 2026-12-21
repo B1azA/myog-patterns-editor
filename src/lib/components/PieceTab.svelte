@@ -1486,7 +1486,7 @@
           </svg>
         {/if}
         {#if validPreview}
-          <div class="svg-preview-layer world" class:stale={ghost !== null} style={previewWorldStyle}>{@html validPreview.svg}</div>
+          <div class="svg-preview-layer world piece-preview" class:stale={ghost !== null} style={previewWorldStyle}>{@html validPreview.svg}</div>
         {/if}
         <svg
           bind:this={overlaySvg}

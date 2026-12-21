@@ -547,15 +547,40 @@ label.check {
 
 .svg-preview-layer.world.paper {
   background: #ffffff;
-  box-shadow:
-    0 0 0 1.5px var(--paper-border),
-    0 4px 14px rgba(0, 0, 0, 0.14);
 }
 
-:root[data-theme="dark"] .svg-preview-layer.world.paper {
-  box-shadow:
-    0 0 0 1.5px #000000,
-    0 4px 16px rgba(0, 0, 0, 0.5);
+:root[data-theme="dark"] .piece-preview svg .cut {
+  stroke: #f1f5f3 !important;
+}
+
+:root[data-theme="dark"] .piece-preview svg .stitch {
+  stroke: #ff8a80 !important;
+}
+
+:root[data-theme="dark"] .piece-preview svg .fold {
+  stroke: #7cc4ff !important;
+}
+
+:root[data-theme="dark"] .piece-preview svg .dart,
+:root[data-theme="dark"] .piece-preview svg .dart-center {
+  stroke: #d8b4fe !important;
+}
+
+:root[data-theme="dark"] .piece-preview svg .grainline {
+  stroke: #9ab0a6 !important;
+}
+
+:root[data-theme="dark"] .piece-preview svg .calibration {
+  stroke: #7cc4ff !important;
+}
+
+:root[data-theme="dark"] .piece-preview svg .notch,
+:root[data-theme="dark"] .piece-preview svg .hole-notch {
+  stroke: #7cc4ff !important;
+}
+
+:root[data-theme="dark"] .piece-preview svg text {
+  fill: #e6efe9 !important;
 }
 
 .svg-preview-layer svg {

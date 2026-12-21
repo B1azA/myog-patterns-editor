@@ -408,7 +408,10 @@ test("sheet and fabric canvas: zoom, grid, clamped dragging, arrow keys and nume
   await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
   const sheetPaper = page.locator(".svg-preview-layer.world");
   await expect(sheetPaper).toHaveCSS("background-color", "rgb(255, 255, 255)");
-  expect(await sheetPaper.evaluate((element) => getComputedStyle(element).boxShadow)).toContain("rgb(17, 17, 17)");
+  const sheetBorder = page.locator("rect.paper-border");
+  await expect(sheetBorder).toHaveCount(1);
+  await expect(sheetBorder).toHaveAttribute("stroke-width", "2");
+  expect(await sheetBorder.evaluate((element) => getComputedStyle(element).stroke)).toBe("rgb(17, 17, 17)");
   const stage = page.locator(".svg-stage");
   let stageBox = await stage.boundingBox();
   if (!stageBox) throw new Error("Sheet stage missing");
@@ -425,12 +428,14 @@ test("sheet and fabric canvas: zoom, grid, clamped dragging, arrow keys and nume
   await expect(page.locator(".grid-layer")).toHaveCount(1);
 
   // Wheel zoom magnifies the placement; cursor changes for piece dragging.
+  // The paper border thickness stays constant while zooming.
   const pieceRect = page.locator('svg.overlay rect[style*="cursor:move"]').first();
   const initialBox = await pieceRect.boundingBox();
   if (!initialBox) throw new Error("Sheet placement rectangle missing");
   await page.mouse.move(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
   await page.mouse.wheel(0, -400);
   await page.waitForTimeout(250);
+  expect(await sheetBorder.evaluate((element) => getComputedStyle(element).strokeWidth)).toBe("2px");
   const zoomedBox = await pieceRect.boundingBox();
   expect(zoomedBox!.width).toBeGreaterThan(initialBox.width * 1.1);
   await expect(page.locator("svg.overlay")).toHaveCSS("cursor", "grab");
@@ -1178,9 +1183,21 @@ test("theme toggles between light and dark and persists across reload", async ({
   expect(
     await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()),
   ).toBe("#f2efe7");
+  await buildRectanglePiece(page);
   await darkButton.click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.getByRole("button", { name: "Light theme" })).toBeVisible();
+  // Piece preview cut lines and texts become light in dark theme.
+  const cutStroke = await page
+    .locator(".piece-preview svg .cut")
+    .first()
+    .evaluate((element) => getComputedStyle(element).stroke);
+  expect(cutStroke).toBe("rgb(241, 245, 243)");
+  const textFill = await page
+    .locator(".piece-preview svg text")
+    .first()
+    .evaluate((element) => getComputedStyle(element).fill);
+  expect(textFill).toBe("rgb(230, 239, 233)");
   expect(
     await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()),
   ).toBe("#0f1613");
@@ -1222,7 +1239,10 @@ test("fabric roll: fixed 150 cm outline and piece-to-piece snapping with guides"
   // and match the configured 150 cm width exactly.
   const preview = page.locator(".svg-preview-layer.world");
   await expect(preview).toHaveCSS("background-color", "rgb(255, 255, 255)");
-  expect(await preview.evaluate((element) => getComputedStyle(element).boxShadow)).toContain("rgb(17, 17, 17)");
+  const paperBorder = page.locator("rect.paper-border");
+  await expect(paperBorder).toHaveCount(1);
+  await expect(paperBorder).toHaveAttribute("stroke-width", "2");
+  expect(await paperBorder.evaluate((element) => getComputedStyle(element).stroke)).toBe("rgb(17, 17, 17)");
   const previewBox = await preview.boundingBox();
   const outline = page.locator("rect.roll-outline");
   const outlineBox = await outline.boundingBox();

@@ -156,6 +156,18 @@
     return `left:${left}px;top:${top}px;width:${size.widthMm * view.zoom}px;height:${size.heightMm * view.zoom}px;`;
   });
 
+  const paperBorderView = $derived.by(() => {
+    const info = previewInfo;
+    if (!visibleSvg || !info || stageW < 2 || stageH < 2) return null;
+    const x = stageW / 2 + (-info.originMm[0] - view.centerX) * view.zoom;
+    const y = stageH / 2 + (-info.originMm[1] - view.centerY) * view.zoom;
+    const x0 = Math.round(x);
+    const y0 = Math.round(y);
+    const x1 = Math.round(x + info.widthMm * view.zoom);
+    const y1 = Math.round(y + info.heightMm * view.zoom);
+    return { x: x0 - 1, y: y0 - 1, width: x1 - x0 + 2, height: y1 - y0 + 2 };
+  });
+
   const placementViews = $derived.by(() => {
     const origin = evalData?.contentOriginMm ?? [0, 0];
     return (evalData?.placements ?? []).map((placement) => {
@@ -1216,6 +1228,20 @@
           onpointercancel={handlePointerUp}
         >
           <rect x="0" y="0" width={stageW} height={stageH} fill="transparent" onpointerdown={handleBackgroundPointerDown} />
+          {#if paperBorderView}
+            <rect
+              class="paper-border"
+              x={paperBorderView.x}
+              y={paperBorderView.y}
+              width={paperBorderView.width}
+              height={paperBorderView.height}
+              fill="none"
+              stroke="var(--paper-border)"
+              stroke-width="2"
+              shape-rendering="crispEdges"
+              pointer-events="none"
+            />
+          {/if}
           {#if guides.x !== null || guides.y !== null}
             <g pointer-events="none">
               {#if guides.x !== null}
