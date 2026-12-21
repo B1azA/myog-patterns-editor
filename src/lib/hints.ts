@@ -55,6 +55,12 @@ export const HINTS: Record<string, string> = {
   Waypoints: "Middle and end points of the arc through 3 points; the start point is the previous end point.",
   "Target points": "Ordered waypoints of this multi-point connection. Click points in Add connection mode or edit them here.",
   "Notches on this edge": "Notch marks are distributed along the cumulative stitch length of this edge.",
+  hemFolds: "Optional folded hem on this edge. Enter fold widths from the cut edge inward; each crease between folds is drawn as a fold line parallel to the edge and the cut allowance becomes the sum of the widths.",
+  hemAllowance: "Cut allowance is calculated as the sum of the hem fold widths. Remove all folds to edit the allowance manually.",
+  hemFoldWidth: "Width of one fold layer, measured from the cut edge inward. Use positive lengths; expressions and variables are allowed.",
+  hemSingleFold: "Set a single folded hem on this edge (1 cm by default). The fold line coincides with the stitch/hem edge.",
+  hemDoubleFold: "Set a double-fold hem on this edge (2 × 1 cm by default). Cut allowance becomes the sum of the folds and an internal fold line is drawn between them.",
+  hemAddFold: "Add another fold layer to this hem.",
   notchMode: "Interpret the notch position as a fraction of the edge stitch length or as a distance from the edge start.",
   notchValueAt: "Position along the edge as a fraction of its stitch length (0 = start, 1 = end).",
   notchValueDistance: "Position along the edge as a distance from the edge start in project units.",
@@ -136,6 +142,7 @@ export const HINTS: Record<string, string> = {
   "notches": "Shows notch marks on the sheet preview and exports.",
   "darts": "Shows dart marks and dart labels on the sheet preview and exports.",
   "calibration square": "Prints a 50 mm calibration square and print-scale check in the sheet footer.",
+  "hem folds": "Shows internal fold lines for folded hems on the sheet preview and exports.",
   "horizontal": "Mirrors the piece horizontally about its bounding-box center.",
 
   // Fabric

@@ -31,6 +31,7 @@ function validProject(): Project {
       split: "",
       notches: [],
       fold: false,
+      folds: [],
       label: "",
     },
     {
@@ -44,6 +45,7 @@ function validProject(): Project {
       split: "",
       notches: [],
       fold: false,
+      folds: [],
       label: "",
     },
     {
@@ -57,6 +59,7 @@ function validProject(): Project {
       split: "",
       notches: [],
       fold: false,
+      folds: [],
       label: "",
     },
   );
@@ -93,6 +96,27 @@ describe("project schema and validation", () => {
     const result = validateProject(populated);
     expect(result.ok).toBe(true);
     expect(crossReferenceErrors(populated)).toEqual([]);
+  });
+
+  it("defaults hem folds and sheet fold visibility for legacy projects", () => {
+    const raw = JSON.parse(JSON.stringify(validProject()));
+    delete raw.pieces[0].connections[0].folds;
+    delete raw.sheet.settings.showFoldLines;
+    const result = validateProject(raw);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.project.pieces[0].connections[0].folds).toEqual([]);
+    expect(result.project.sheet.settings.showFoldLines).toBe(true);
+  });
+
+  it("preserves hem fold expressions through JSON round-trip", () => {
+    const project = validProject();
+    project.pieces[0].connections[0].folds = ["hem", "1"];
+    const raw = JSON.parse(JSON.stringify(project));
+    const result = validateProject(raw);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.project.pieces[0].connections[0].folds).toEqual(["hem", "1"]);
   });
 
   it("round-trips through JSON", () => {

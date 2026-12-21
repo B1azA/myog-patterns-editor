@@ -1455,6 +1455,7 @@
             <label class="check small"><input type="checkbox" checked={sheet.settings.showLengthTable} onchange={(event) => patchSheetSettings({ showLengthTable: event.currentTarget.checked }, "showLengthTable", true)} /> length table</label>
             <label class="check small"><input type="checkbox" checked={sheet.settings.showNotches} onchange={(event) => patchSheetSettings({ showNotches: event.currentTarget.checked }, "showNotches", true)} /> notches</label>
             <label class="check small"><input type="checkbox" checked={sheet.settings.showDarts} onchange={(event) => patchSheetSettings({ showDarts: event.currentTarget.checked }, "showDarts", true)} /> darts</label>
+            <label class="check small"><input type="checkbox" checked={sheet.settings.showFoldLines} onchange={(event) => patchSheetSettings({ showFoldLines: event.currentTarget.checked }, "showFoldLines", true)} /> hem folds</label>
             <label class="check small"><input type="checkbox" checked={sheet.settings.showPoints} onchange={(event) => patchSheetSettings({ showPoints: event.currentTarget.checked }, "showPoints", true)} /> point markers</label>
             <label class="check small"><input type="checkbox" checked={sheet.settings.calibrationSquare} onchange={(event) => patchSheetSettings({ calibrationSquare: event.currentTarget.checked }, "calibrationSquare", true)} /> calibration square</label>
           </div>

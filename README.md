@@ -12,7 +12,9 @@ backend: hosting is plain static files, suitable for GitHub Pages.
   coordinates, global and per-piece local variables, start point with corner
   radius/allowance, every connection type (`line`, `parabola`, `catenary`,
   `tangent_arc`, `biarc`, `close`) with all library parameters, per-edge
-  notches, fold edges, labels, holes (polygon or closed contour definition),
+  notches, fold edges, folded hem lines (`Single fold` / `Double fold` presets or
+  custom fold widths with automatic cut allowance), labels, holes (polygon or
+  closed contour definition),
   post-build operations (notches, darts, mirror, mirror join, rotate, translate,
   rename), free text annotations, metadata, structured quantity and seam
   matching with matching-notch suggestions.
@@ -32,8 +34,9 @@ backend: hosting is plain static files, suitable for GitHub Pages.
   sticky toggles (connection type can be changed mid-mode) and `Esc` also
   leaves them. Invalid pieces show a live schematic of the current
   points/connections instead of a stale preview.
-- **Live preview**: stitch line (dashed red), cut line (black), holes, notches,
-  darts, edge labels and annotations are rendered by the real library. Errors
+- **Live preview**: stitch line (dashed red), cut line (black), hem fold lines
+  (dotted blue), holes, notches, darts, edge labels and annotations are rendered
+  by the real library. Errors
   appear as a non-resizing notice over the canvas while the piece stays
   editable.
 - **Sheet**: manually place instances of piece definitions, drag them on the
@@ -90,8 +93,8 @@ git-ignored.
 
 The pinned library version in CI is `LIBRARY_REF` in
 `.github/workflows/ci.yml` and `.github/workflows/deploy.yml`. It is currently
-the full commit SHA of library `v0.0.4`
-(`f71adc4558e1cb7c5088a06fe4818a7c88ab10c2`), which works even if tags have not
+the full commit SHA of library `v0.0.10`
+(`1cfa562cb44eb6eeec7ed30639a2aea21f434b4c`), which works even if tags have not
 been pushed yet; you can switch it to a tag name once the tag exists. Bump it
 when a newer library commit/tag is pushed.
 

@@ -358,9 +358,24 @@ def _build_piece_spec(
     for index, conn in enumerate(piece.get("connections", [])):
         cpath = _sub(prefix, f"connections[{index}]")
         kind = conn.get("type")
-        allowance = _num_expr(
-            conn.get("allowance", "0"), scope, _sub(cpath, "allowance"), length=True, default="0"
-        )
+        raw_folds = conn.get("folds", [])
+        if raw_folds is None:
+            raw_folds = []
+        if not isinstance(raw_folds, list):
+            raise EditorError("folds must be a list of width expressions", path=_sub(cpath, "folds"), code="validation")
+        folds_spec = []
+        for fold_index, fold_expr in enumerate(raw_folds):
+            fpath = _sub(cpath, f"folds[{fold_index}]")
+            width = _num_expr(fold_expr, scope, fpath, length=True, name="Fold width")
+            if width <= 0.0:
+                raise EditorError("Fold width must be positive", path=fpath, code="validation")
+            folds_spec.append(float(width))
+        if folds_spec:
+            allowance = float(sum(folds_spec))
+        else:
+            allowance = _num_expr(
+                conn.get("allowance", "0"), scope, _sub(cpath, "allowance"), length=True, default="0"
+            )
         c_radius = _optional_num_expr(conn.get("cornerRadius", ""), scope, _sub(cpath, "cornerRadius"), length=True)
         c_allowance = _optional_num_expr(
             conn.get("cornerAllowance", ""), scope, _sub(cpath, "cornerAllowance"), length=True
@@ -390,6 +405,7 @@ def _build_piece_spec(
                     "corner_allowance": None,
                     "notches": notches_spec,
                     "fold": fold,
+                    "folds": folds_spec,
                     "label": label,
                 }
             )
@@ -469,6 +485,7 @@ def _build_piece_spec(
                     "corner_allowance": c_allowance,
                     "notches": notches_spec,
                     "fold": fold,
+                    "folds": folds_spec,
                     "label": label,
                 }
             )
@@ -505,6 +522,7 @@ def _build_piece_spec(
                 "corner_allowance": c_allowance,
                 "notches": notches_spec,
                 "fold": fold,
+                "folds": folds_spec,
                 "label": label,
             }
         )
@@ -793,6 +811,7 @@ def _edges_json(result) -> list[dict]:
             "allowanceMm": float(edge.allowance),
             "label": edge.label,
             "fold": bool(edge.fold),
+            "foldsMm": [float(width) for width in edge.folds],
             "pointsMm": [
                 [round(float(x), 3), round(float(y), 3)] for x, y in edge.points
             ],
@@ -1042,6 +1061,7 @@ def _build_sheet(project: dict):
         edge_label_color=cfg["edgeLabelColor"],
         show_length_table=bool(cfg["showLengthTable"]),
         show_darts=bool(cfg["showDarts"]),
+        show_fold_lines=bool(cfg.get("showFoldLines", True)),
         dart_color=cfg["dartColor"],
         calibration_square=bool(cfg["calibrationSquare"]),
         stitch_color=cfg["stitchColor"],

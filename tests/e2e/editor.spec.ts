@@ -1662,6 +1662,49 @@ test("sheet and fabric settings show hints on hover", async ({ page }) => {
   await expect(tooltip).toBeHidden();
 });
 
+test("hem folds mark double-fold edges in piece and sheet previews", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  const connections = section(page, "Connections");
+  const cards = connections.locator(".card");
+  await expect(cards).toHaveCount(4);
+  const firstCard = cards.first();
+
+  // The double-fold preset derives the cut allowance from the fold widths.
+  await firstCard.getByRole("button", { name: "Double fold", exact: true }).click();
+  const allowanceInput = firstCard.locator('input[aria-label="Allowance calculated from hem folds"]');
+  await expect(allowanceInput).toHaveValue("1 + 1");
+  await expect(allowanceInput).toBeDisabled();
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".piece-preview svg polyline.hem-fold")).toHaveCount(1);
+  await expect(page.locator(".piece-preview svg .hem-fold-label")).toHaveText("fold");
+
+  // Fold widths remain editable expressions and update the derived allowance.
+  await firstCard.locator('input[aria-label="Hem fold width 1"]').fill("2");
+  await expect(allowanceInput).toHaveValue("2 + 1");
+  await expect(pieceBadge(page)).toHaveText("valid");
+
+  // Hemming every edge joins the fold line into a closed loop.
+  for (const index of [1, 2, 3]) {
+    await cards.nth(index).getByRole("button", { name: "Double fold", exact: true }).click();
+  }
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".piece-preview svg polygon.hem-fold")).toHaveCount(1);
+
+  // Sheet preview renders hem fold lines and the appearance toggle controls them.
+  await page.getByRole("button", { name: /^Sheet/ }).click();
+  await page.getByRole("button", { name: "+ First piece" }).click();
+  await expect(page.locator(".svg-preview-layer svg polygon.hem-fold")).toHaveCount(1);
+  const hemToggle = section(page, "Sheet appearance")
+    .locator("label")
+    .filter({ hasText: "hem folds" })
+    .locator('input[type="checkbox"]');
+  await hemToggle.uncheck();
+  await expect(page.locator(".svg-preview-layer svg .hem-fold")).toHaveCount(0);
+  await hemToggle.check();
+  await expect(page.locator(".svg-preview-layer svg polygon.hem-fold")).toHaveCount(1);
+});
+
 test("piece preview text and lines keep constant screen size across zoom", async ({ page }) => {
   await openApp(page);
   await buildRectanglePiece(page);

@@ -47,6 +47,42 @@
   const targets = $derived(connectionTargetIds(connection));
   const maxTargets = $derived(connection.type === "arc3" ? 2 : Number.POSITIVE_INFINITY);
   const availableTargets = $derived(piece.points.filter((point) => !targets.includes(point.id)));
+  const folds = $derived(connection.folds ?? []);
+
+  function foldsTotalExpression(values: string[]): string {
+    const parts = values.map((value) => value.trim()).filter((value) => value.length > 0);
+    if (parts.length === 0) return "0";
+    return parts
+      .map((value) => (/^[A-Za-z0-9_.]+$/.test(value) ? value : `(${value})`))
+      .join(" + ");
+  }
+
+  function setFolds(next: string[]): void {
+    onPatch(connection.id, { folds: next }, "folds");
+  }
+
+  function setFold(index: number, value: string): void {
+    const next = [...folds];
+    next[index] = value;
+    setFolds(next);
+  }
+
+  function addFold(): void {
+    setFolds([...folds, "1"]);
+  }
+
+  function removeFold(index: number): void {
+    setFolds(folds.filter((_value, itemIndex) => itemIndex !== index));
+  }
+
+  function moveFold(index: number, delta: number): void {
+    const target = index + delta;
+    if (target < 0 || target >= folds.length) return;
+    const next = [...folds];
+    const [item] = next.splice(index, 1);
+    next.splice(target, 0, item);
+    setFolds(next);
+  }
 
   function updateTargets(next: string[]): void {
     onPatch(
@@ -178,8 +214,18 @@
 
   <div class="grid3 mt">
     <div class="field">
-      <label>Allowance ({baseUnit})</label>
-      <input class="mono" value={connection.allowance} oninput={(event) => onPatch(connection.id, { allowance: event.currentTarget.value }, "allowance")} />
+      <label data-hint={folds.length > 0 ? HINTS.hemAllowance : HINTS["Allowance"]}>Allowance ({baseUnit})</label>
+      {#if folds.length > 0}
+        <input
+          class="mono"
+          disabled
+          aria-label="Allowance calculated from hem folds"
+          data-hint={HINTS.hemAllowance}
+          value={foldsTotalExpression(folds)}
+        />
+      {:else}
+        <input class="mono" value={connection.allowance} oninput={(event) => onPatch(connection.id, { allowance: event.currentTarget.value }, "allowance")} />
+      {/if}
     </div>
     {#if connection.type === "parabola" || connection.type === "catenary"}
       <div class="field">
@@ -269,6 +315,38 @@
       </label>
     </div>
   {/if}
+  <div class="mt hem-folds">
+    <div class="row wrap" style="justify-content:space-between">
+      <span class="field-label" data-hint={HINTS.hemFolds}>Hem folds</span>
+      <div class="row wrap">
+        <button class="btn small" type="button" onclick={() => setFolds(["1"])} data-hint={HINTS.hemSingleFold}>Single fold</button>
+        <button class="btn small" type="button" onclick={() => setFolds(["1", "1"])} data-hint={HINTS.hemDoubleFold}>Double fold</button>
+      </div>
+    </div>
+    {#if folds.length > 0}
+      {#each folds as fold, foldIndex (foldIndex)}
+        <div class="row wrap mt">
+          <span class="muted tiny" style="min-width:42px">Fold {foldIndex + 1}</span>
+          <input
+            class="mono"
+            style="width:74px"
+            aria-label={`Hem fold width ${foldIndex + 1}`}
+            data-hint={HINTS.hemFoldWidth}
+            value={fold}
+            oninput={(event) => setFold(foldIndex, event.currentTarget.value)}
+          />
+          <span class="muted tiny">{baseUnit}</span>
+          <button class="btn small" type="button" disabled={foldIndex === 0} onclick={() => moveFold(foldIndex, -1)} title="Move toward cut edge">↑</button>
+          <button class="btn small" type="button" disabled={foldIndex === folds.length - 1} onclick={() => moveFold(foldIndex, 1)} title="Move toward stitch line">↓</button>
+          <button class="btn small danger" type="button" onclick={() => removeFold(foldIndex)} title="Remove fold">✕</button>
+        </div>
+      {/each}
+      <div class="row wrap mt">
+        <button class="btn small" type="button" onclick={addFold} data-hint={HINTS.hemAddFold}>+ Fold</button>
+        <span class="muted tiny">Widths from cut edge inward · allowance is their sum</span>
+      </div>
+    {/if}
+  </div>
   <div class="divider" style="margin:8px 0"></div>
   <div class="row wrap" style="justify-content:space-between">
     <span class="muted tiny" data-hint={HINTS["Notches on this edge"]}>Notches on this edge</span>

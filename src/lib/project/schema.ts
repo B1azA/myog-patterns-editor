@@ -63,6 +63,7 @@ const connectionSchema = z
     arcLarge: z.boolean().optional(),
     notches: z.array(notchSchema),
     fold: z.boolean(),
+    folds: z.array(z.string()).default([]),
     label: z.string(),
   })
   .strict();
@@ -235,6 +236,7 @@ const sheetSettingsSchema = z
     edgeLabelColor: colorString,
     showLengthTable: z.boolean(),
     showDarts: z.boolean(),
+    showFoldLines: z.boolean().default(true),
     dartColor: colorString,
     calibrationSquare: z.boolean(),
     stitchColor: colorString,
@@ -468,6 +470,7 @@ export function defaultSheetSettings(unit: Unit): SheetSettings {
     edgeLabelColor: "#0d47a1",
     showLengthTable: false,
     showDarts: true,
+    showFoldLines: true,
     dartColor: "#6a1b9a",
     calibrationSquare: true,
     stitchColor: "#d32f2f",

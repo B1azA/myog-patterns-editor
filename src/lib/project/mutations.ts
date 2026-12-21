@@ -88,6 +88,7 @@ export function createConnection(type: ConnectionType, toPointId: string | null 
     arcLarge: false,
     notches: [],
     fold: false,
+    folds: [],
     label: "",
   };
 }

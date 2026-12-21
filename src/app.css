@@ -576,6 +576,11 @@ label.check {
   stroke-width: 1.5px;
 }
 
+.piece-preview svg .hem-fold {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.2px;
+}
+
 .piece-preview svg .dart,
 .piece-preview svg .dart-center,
 .piece-preview svg .grainline,
@@ -593,7 +598,8 @@ label.check {
   stroke: #ff8a80 !important;
 }
 
-:root[data-theme="dark"] .piece-preview svg .fold {
+:root[data-theme="dark"] .piece-preview svg .fold,
+:root[data-theme="dark"] .piece-preview svg .hem-fold {
   stroke: #7cc4ff !important;
 }
 

@@ -58,6 +58,8 @@ export interface ConnectionDef {
   arcLarge?: boolean;
   notches: NotchDef[];
   fold: boolean;
+  /** Fold widths of a hem, measured from the cut edge inward (widths add up to allowance). */
+  folds: string[];
   label: string;
 }
 
@@ -207,6 +209,7 @@ export interface SheetSettings {
   edgeLabelColor: string;
   showLengthTable: boolean;
   showDarts: boolean;
+  showFoldLines: boolean;
   dartColor: string;
   calibrationSquare: boolean;
   stitchColor: string;

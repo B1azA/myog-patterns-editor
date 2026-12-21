@@ -48,7 +48,7 @@ describe("project mutations", () => {
 
   it("creates connection defaults per type", () => {
     const line = createConnection("line", "p1");
-    expect(line).toMatchObject({ type: "line", toPointId: "p1", allowance: "0", sag: "", split: "" });
+    expect(line).toMatchObject({ type: "line", toPointId: "p1", allowance: "0", sag: "", split: "", folds: [] });
     expect(createConnection("parabola", "p2").sag).toBe("1");
     expect(createConnection("catenary", "p2").sag).toBe("1");
     expect(createConnection("biarc", "p2").split).toBe("0.5");
