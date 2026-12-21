@@ -55,6 +55,7 @@
   let connectionType = $state<ConnectionType>("line");
   let connectionMode = $state(false);
   let connectionDialogId = $state<string | null>(null);
+  let selectedConnectionId = $state<string | null>(null);
   let activeMultiConnectionId = $state<string | null>(null);
   let newOperationType = $state<OperationType>("add_notch");
   let ghost = $state<{
@@ -438,6 +439,7 @@
       pendingInitialFit = false;
       pendingRevealPointId = null;
       selectedPointId = null;
+      selectedConnectionId = null;
       connectionMode = false;
       connectionDialogId = null;
       activeMultiConnectionId = null;
@@ -815,6 +817,7 @@
       return;
     }
     if (event.button !== 0) return;
+    selectedConnectionId = null;
     if (connectionMode) {
       if (connectionType === "close") return;
       const coords = clientToBase(event.clientX, event.clientY);
@@ -886,6 +889,7 @@
     const point = displayWorldPoints.find((item) => item.id === pointId);
     if (!point) return;
     selectedPointId = pointId;
+    selectedConnectionId = null;
     event.preventDefault();
     const currentScale = scale;
     const halfW = stageW / 2 / currentScale - DRAG_EDGE_INSET / currentScale;
@@ -1116,10 +1120,17 @@
       app.notify("Connection finished. Click another point to start a new one.", "info");
       return;
     }
-    if (plain && (key === "Delete" || key === "Backspace") && selectedPointId) {
-      event.preventDefault();
-      removePoint(selectedPointId);
-      return;
+    if (plain && (key === "Delete" || key === "Backspace")) {
+      if (selectedConnectionId) {
+        event.preventDefault();
+        removeConnection(selectedConnectionId);
+        return;
+      }
+      if (selectedPointId) {
+        event.preventDefault();
+        removePoint(selectedPointId);
+        return;
+      }
     }
 
     const directions: Record<string, [number, number]> = {
@@ -1264,6 +1275,7 @@
       draft.connections = draft.connections.filter((item) => item.id !== id);
     });
     if (connectionDialogId === id) connectionDialogId = null;
+    if (selectedConnectionId === id) selectedConnectionId = null;
     if (activeMultiConnectionId === id) activeMultiConnectionId = null;
   }
 
@@ -1655,6 +1667,7 @@
           {#each connectionHitViews as hit (hit.connectionId)}
             <polyline
               class="connection-hit"
+              class:selected={selectedConnectionId === hit.connectionId}
               points={hit.points}
               fill="none"
               stroke="transparent"
@@ -1662,10 +1675,17 @@
               stroke-linecap="round"
               stroke-linejoin="round"
               pointer-events="stroke"
-              onpointerdown={(event) => event.stopPropagation()}
+              onpointerdown={(event) => {
+                event.stopPropagation();
+                if (event.button !== 0) return;
+                selectedConnectionId = hit.connectionId;
+                selectedPointId = null;
+              }}
               ondblclick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
+                selectedConnectionId = hit.connectionId;
+                selectedPointId = null;
                 connectionDialogId = hit.connectionId;
               }}
             />
@@ -1887,7 +1907,14 @@
               <span class="muted tiny">or use “+ Add point” and click the canvas. Drag handles to move points.</span>
             </div>
             {#each piece.points as point, index (point.id)}
-              <div class="card" class:selected={connectionMode || selectedPointId === point.id} onclick={() => (selectedPointId = point.id)}>
+              <div
+                class="card"
+                class:selected={connectionMode || selectedPointId === point.id}
+                onclick={() => {
+                  selectedPointId = point.id;
+                  selectedConnectionId = null;
+                }}
+              >
                 <div class="row wrap">
                   <input
                     class="mono"

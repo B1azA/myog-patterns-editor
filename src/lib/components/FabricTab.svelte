@@ -1355,16 +1355,28 @@
                   stroke-width="1.8"
                   pointer-events="none"
                 />
-                <circle
-                  cx={placement.centerSx}
-                  cy={placement.topSy - 23}
-                  r="8"
-                  fill="var(--handle-fill)"
-                  stroke="var(--placement-accent)"
-                  stroke-width="2"
-                  style="cursor:grab"
-                  onpointerdown={(event) => startRotate(event, placement.id, placement)}
-                />
+                <g class="rotation-handle">
+                  <title>Drag to rotate</title>
+                  <circle
+                    class="rotation-handle-visible"
+                    cx={placement.centerSx}
+                    cy={placement.topSy - 23}
+                    r="9"
+                    fill="var(--handle-fill)"
+                    stroke="var(--placement-accent)"
+                    stroke-width="2"
+                    pointer-events="none"
+                  />
+                  <circle
+                    class="rotation-handle-hit"
+                    cx={placement.centerSx}
+                    cy={placement.topSy - 23}
+                    r="18"
+                    fill="transparent"
+                    pointer-events="all"
+                    onpointerdown={(event) => startRotate(event, placement.id, placement)}
+                  />
+                </g>
               {/if}
             </g>
           {/each}

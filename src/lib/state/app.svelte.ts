@@ -259,9 +259,47 @@ class AppState {
     return JSON.stringify(this.snapshot(), null, 2) + "\n";
   }
 
-  saveProjectFile(): void {
+  async saveProjectFile(): Promise<void> {
     const base = (this.project.name || "untitled").replace(/[^A-Za-z0-9._-]+/g, "_");
-    this.downloadText(`${base}${PROJECT_EXTENSION}`, this.serializeProject(), "application/json");
+    const filename = `${base}${PROJECT_EXTENSION}`;
+    const text = this.serializeProject();
+    interface SaveFilePickerOptions {
+      suggestedName?: string;
+      types?: { description?: string; accept: Record<string, string[]> }[];
+    }
+    interface WritableStreamLike {
+      write(data: string | Blob): Promise<void>;
+      close(): Promise<void>;
+    }
+    interface FileHandleLike {
+      createWritable(): Promise<WritableStreamLike>;
+    }
+    const pickerWindow = window as Window & {
+      showSaveFilePicker?: (options?: SaveFilePickerOptions) => Promise<FileHandleLike>;
+    };
+    if (typeof pickerWindow.showSaveFilePicker === "function") {
+      try {
+        const handle = await pickerWindow.showSaveFilePicker({
+          suggestedName: filename,
+          types: [
+            {
+              description: "myog-patterns editor project",
+              accept: { "application/json": [PROJECT_EXTENSION] },
+            },
+          ],
+        });
+        const writable = await handle.createWritable();
+        await writable.write(text);
+        await writable.close();
+        this.notify("Project saved.", "success");
+        return;
+      } catch (error) {
+        // The user cancelled the native save dialog.
+        if ((error as { name?: string } | null)?.name === "AbortError") return;
+        // Fall back to a download when the picker is blocked or unavailable.
+      }
+    }
+    this.downloadText(filename, text, "application/json");
   }
 
   downloadText(filename: string, content: string | Blob, mime = "text/plain"): void {

@@ -68,6 +68,25 @@ async function centerOf(locator: Locator): Promise<{ x: number; y: number; width
   return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: box.width, height: box.height };
 }
 
+async function stubSavePicker(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    (window as any).__savedFiles = [];
+    (window as any).showSaveFilePicker = async (options: { suggestedName?: string }) => ({
+      createWritable: async () => {
+        let text = "";
+        return {
+          write: async (data: string | Blob) => {
+            text += typeof data === "string" ? data : await data.text();
+          },
+          close: async () => {
+            (window as any).__savedFiles.push({ name: options?.suggestedName ?? "", text });
+          },
+        };
+      },
+    });
+  });
+}
+
 async function rapidKeys(
   page: Page,
   key: string,
@@ -811,12 +830,19 @@ test("sheet: ghost movement and rotation, negative coordinates and all-side grow
   await page.getByRole("button", { name: "Fit sheet" }).click();
   await page.waitForTimeout(150);
   await secondCard.locator("button.piece-item").click();
-  const handle = page.locator('svg.overlay circle[style*="cursor:grab"]');
+  const handle = page.locator("svg.overlay .rotation-handle-hit");
   await expect(handle).toHaveCount(1);
   const handleBox = await handle.boundingBox();
   if (!handleBox) throw new Error("Sheet rotation handle missing");
   const rotationInput = page.locator('input[id^="inst-r-"]');
   const rotationBefore = Number(await rotationInput.inputValue());
+  await expect(handle).toHaveAttribute("r", "18");
+  await expect(handle).toHaveCSS("cursor", "grab");
+  const visibleHandle = page.locator("svg.overlay .rotation-handle-visible");
+  const handleStrokeBefore = await visibleHandle.evaluate((element) => getComputedStyle(element).stroke);
+  await handle.hover();
+  const handleStrokeHover = await visibleHandle.evaluate((element) => getComputedStyle(element).stroke);
+  expect(handleStrokeHover).not.toBe(handleStrokeBefore);
   await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
   await page.mouse.down();
   await page.mouse.move(handleBox.x + handleBox.width / 2 + 90, handleBox.y + handleBox.height / 2 + 30, { steps: 6 });
@@ -912,7 +938,7 @@ test("fabric roll: ghost drag and nudge, Escape cancel, clamping and rapid steps
   await card.locator("button.piece-item").click();
   const rotationInput = inputs.nth(2);
   const rotationStart = Number(await rotationInput.inputValue());
-  const handle = page.locator('svg.overlay circle[style*="cursor:grab"]');
+  const handle = page.locator("svg.overlay .rotation-handle-hit");
   await expect(handle).toHaveCount(1);
   const handleBox = await handle.boundingBox();
   if (!handleBox) throw new Error("Roll rotation handle missing");
@@ -1125,11 +1151,14 @@ test("keyboard shortcuts, shortcut help modal and input guards", async ({ page }
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "New project" })).toHaveCount(0);
 
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    page.keyboard.press("Control+s"),
-  ]);
-  expect(download.suggestedFilename()).toMatch(/\.myogproj$/);
+  await stubSavePicker(page);
+  await page.keyboard.press("Control+s");
+  await expect
+    .poll(async () => await page.evaluate(() => ((window as any).__savedFiles ?? []).length))
+    .toBe(1);
+  expect(
+    await page.evaluate(() => (window as any).__savedFiles[0].name as string),
+  ).toMatch(/\.myogproj$/);
 
   const chooserPromise = page.waitForEvent("filechooser");
   await page.keyboard.press("Control+o");
@@ -1514,6 +1543,22 @@ test("piece arc3 accumulates exactly two waypoints and arc uses an auto or expli
   await expect(pieceBadge(page)).toHaveText("valid");
 });
 
+test("piece edge selection highlights the connection and Delete removes it", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  const connections = section(page, "Connections");
+  const dots = page.locator("svg.overlay g.point-handle circle.point-dot");
+  const first = await centerOf(dots.nth(0));
+  const second = await centerOf(dots.nth(1));
+  await page.mouse.click((first.x + second.x) / 2, (first.y + second.y) / 2);
+  await expect(page.locator(".connection-hit.selected")).toHaveCount(1);
+  await page.keyboard.press("Delete");
+  await expect(connections.locator(".card")).toHaveCount(3);
+  await expect(page.locator(".connection-hit.selected")).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(connections.locator(".card")).toHaveCount(4);
+});
+
 test("project files: save, new, load, validation errors and autosave restore", async ({ page }) => {
   await openApp(page);
   await buildRectanglePiece(page);
@@ -1525,14 +1570,14 @@ test("project files: save, new, load, validation errors and autosave restore", a
   await annotations.locator('input[placeholder="text"]').fill("Saved note");
   await page.waitForTimeout(650);
 
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    page.getByRole("button", { name: "Save", exact: true }).click(),
-  ]);
-  const savedPath = await download.path();
-  if (!savedPath) throw new Error("Missing saved project path");
-  expect(download.suggestedFilename()).toMatch(/\.myogproj$/);
-  const saved = JSON.parse(fs.readFileSync(savedPath, "utf8"));
+  await stubSavePicker(page);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect
+    .poll(async () => await page.evaluate(() => ((window as any).__savedFiles ?? []).length))
+    .toBe(1);
+  const savedFiles = await page.evaluate(() => (window as any).__savedFiles as { name: string; text: string }[]);
+  expect(savedFiles[0].name).toMatch(/\.myogproj$/);
+  const saved = JSON.parse(savedFiles[0].text);
   expect(saved.format).toBe("myog-patterns-editor");
   expect(saved.version).toBe(1);
   expect(saved.unit).toBe("cm");
@@ -1551,7 +1596,11 @@ test("project files: save, new, load, validation errors and autosave restore", a
   await expect(page.locator("#piece-label")).toHaveValue("New piece");
 
   // Load saved file.
-  await page.locator('input[type="file"]').setInputFiles(savedPath);
+  await page.locator('input[type="file"]').setInputFiles({
+    name: savedFiles[0].name,
+    mimeType: "application/json",
+    buffer: Buffer.from(savedFiles[0].text, "utf8"),
+  });
   await expect(page.locator("#piece-label")).toHaveValue("Saved panel");
   await expect(displaySelect).toHaveValue("mm");
   await expect(page.locator(".svg-preview-layer svg text.edge-label")).toHaveCount(4);
@@ -1568,7 +1617,7 @@ test("project files: save, new, load, validation errors and autosave restore", a
   await expect(page.locator("#piece-label")).toHaveValue("Saved panel");
 
   // Missing references are rejected with a path.
-  const badProject = JSON.parse(fs.readFileSync(savedPath, "utf8"));
+  const badProject = JSON.parse(savedFiles[0].text);
   badProject.sheet.instances = [{ id: "s", pieceId: "missing", x: 0, y: 0, rotation: 0, mirror: false }];
   await page.locator('input[type="file"]').setInputFiles({
     name: "broken.myogproj",
@@ -1617,7 +1666,7 @@ test("sheet: manual placement, overlap warning, rotation, exports and tiled prin
 
   // Rotation handle snaps to 15° increments.
   await leftPanel.locator(".card").first().locator("button.piece-item").click();
-  const handle = page.locator('svg.overlay circle[style*="cursor:grab"]');
+  const handle = page.locator("svg.overlay .rotation-handle-hit");
   await expect(handle).toHaveCount(1);
   const handleBox = await handle.boundingBox();
   if (!handleBox) throw new Error("Rotation handle missing");

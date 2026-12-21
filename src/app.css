@@ -1296,6 +1296,25 @@ details.section > .section-body {
   stroke: var(--ghost-fill);
 }
 
+.connection-hit.selected {
+  stroke: var(--ghost-stroke);
+  stroke-opacity: 0.28;
+}
+
+.rotation-handle-hit {
+  cursor: grab;
+}
+
+.rotation-handle-hit:active {
+  cursor: grabbing;
+}
+
+.rotation-handle:hover .rotation-handle-visible {
+  stroke: var(--ghost-stroke);
+  fill: var(--ghost-fill);
+  stroke-width: 3;
+}
+
 .connection-modal {
   max-width: 640px;
 }
