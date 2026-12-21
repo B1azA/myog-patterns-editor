@@ -7,8 +7,6 @@
   import { formatArea, formatLength, formatPercent, roundClean, unitFactor } from "../units";
   import type { RollEval, RollPlacement, RollPlacementEval, RollState } from "../project/types";
 
-  const ROLL_MARGIN_MM = 15;
-  const ROLL_EXTRA_BOTTOM_MM = 12;
   const DEFAULT_ROLL_ZOOM = 1.4; // px per millimetre
   const ROLL_MIN_ZOOM = 0.01;
   const ROLL_MAX_ZOOM = 60;
@@ -123,10 +121,10 @@
   const previewWorldStyle = $derived.by(() => {
     const size = previewSize;
     if (!visibleSvg || !size) return "";
-    const pageW = (roll ? rollWidthMm : size.widthMm) + 2 * ROLL_MARGIN_MM;
-    const pageH = Math.max(size.lengthMm, 1) + 2 * ROLL_MARGIN_MM + ROLL_EXTRA_BOTTOM_MM;
-    const left = stageW / 2 + (-ROLL_MARGIN_MM - view.centerX) * view.zoom;
-    const top = stageH / 2 + (-ROLL_MARGIN_MM - view.centerY) * view.zoom;
+    const pageW = roll ? rollWidthMm : size.widthMm;
+    const pageH = Math.max(size.lengthMm, 1);
+    const left = stageW / 2 - view.centerX * view.zoom;
+    const top = stageH / 2 - view.centerY * view.zoom;
     return `left:${left}px;top:${top}px;width:${pageW * view.zoom}px;height:${pageH * view.zoom}px;`;
   });
 
@@ -653,33 +651,6 @@
     };
   }
 
-  function clampFabricLowMm(
-    lowMm: number,
-    sizeMm: number,
-    viewMin: number,
-    viewMax: number,
-    maxMm: number,
-  ): number {
-    if (Number.isFinite(maxMm) && maxMm - sizeMm < -1e-6) return 0;
-    const visible = viewMax - viewMin;
-    let lower: number;
-    let upper: number;
-    if (sizeMm <= visible - 1e-6) {
-      lower = viewMin;
-      upper = viewMax - sizeMm;
-    } else {
-      lower = viewMin - sizeMm + MIN_VISIBLE_MM;
-      upper = viewMax - MIN_VISIBLE_MM;
-    }
-    lower = Math.max(lower, 0);
-    upper = Math.min(upper, maxMm - sizeMm);
-    if (upper < lower) {
-      // The visible window does not cover the allowed roll interval.
-      return clampValue(lowMm, 0, maxMm - sizeMm);
-    }
-    return clampValue(lowMm, lower, upper);
-  }
-
   function startPan(event: PointerEvent): void {
     event.preventDefault();
     panning = {
@@ -924,15 +895,11 @@
       x: guideX === null ? null : guideX * baseFactor,
       y: guideY === null ? null : guideY * baseFactor,
     };
-    // Keep the piece inside both the roll width and the visible canvas.
-    const lowX = roundClean(
-      clampFabricLowMm(x * baseFactor, drag.widthMm, drag.visibleMinX, drag.visibleMaxX, drag.rollWidthMm),
-      4,
-    );
-    const lowY = roundClean(
-      clampFabricLowMm(y * baseFactor, drag.heightMm, drag.visibleMinY, drag.visibleMaxY, Number.POSITIVE_INFINITY),
-      4,
-    );
+    // Clamp to the roll itself (not the visible viewport) so pieces can reach
+    // both roll edges even while zoomed/panned.
+    const maxLowX = Math.max(0, drag.rollWidthMm - drag.widthMm);
+    const lowX = roundClean(clampValue(x * baseFactor, 0, maxLowX), 4);
+    const lowY = roundClean(Math.max(0, y * baseFactor), 4);
     if (!ghost || ghost.x !== lowX || ghost.y !== lowY) {
       ghost = {
         placementId: drag.placementId,
@@ -1009,27 +976,9 @@
       ghost && ghost.placementId === placement.id && ghost.mode === "move"
         ? ghost
         : { x: info.lowMm[0], y: info.lowMm[1] };
-    const visible = currentVisibleWorld();
-    const lowX = roundClean(
-      clampFabricLowMm(
-        base.x + dxBase * baseFactor,
-        info.widthMm,
-        visible.minX,
-        visible.maxX,
-        active.width * baseFactor,
-      ),
-      4,
-    );
-    const lowY = roundClean(
-      clampFabricLowMm(
-        base.y + dyBase * baseFactor,
-        info.heightMm,
-        visible.minY,
-        visible.maxY,
-        Number.POSITIVE_INFINITY,
-      ),
-      4,
-    );
+    const maxLowX = Math.max(0, active.width * baseFactor - info.widthMm);
+    const lowX = roundClean(clampValue(base.x + dxBase * baseFactor, 0, maxLowX), 4);
+    const lowY = roundClean(Math.max(0, base.y + dyBase * baseFactor), 4);
     if (Math.abs(lowX - base.x) < 1e-9 && Math.abs(lowY - base.y) < 1e-9) return;
     ghost = {
       placementId: placement.id,
@@ -1260,7 +1209,7 @@
   <!-- center: roll preview -->
   <section class="center-col">
     <div class="toolbar-row">
-      <span class="small muted">Drag pieces to move them. X is clamped to the roll and visible canvas; edit rotation and Y numerically on the right.</span>
+      <span class="small muted">Drag pieces to move them. X is clamped to the roll width and Y starts at 0; edit rotation and Y numerically on the right.</span>
       <span class="spacer"></span>
       <div class="row" role="group" aria-label="Canvas zoom">
         <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out (-)" aria-label="Zoom out">−</button>
@@ -1289,7 +1238,7 @@
           </svg>
         {/if}
         {#if visibleSvg && previewSize}
-          <div class="svg-preview-layer world" class:stale={stalePreview || ghost !== null} style={previewWorldStyle}>{@html visibleSvg}</div>
+          <div class="svg-preview-layer world paper" class:stale={stalePreview || ghost !== null} style={previewWorldStyle}>{@html visibleSvg}</div>
         {/if}
         <svg
           bind:this={overlaySvg}

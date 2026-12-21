@@ -1019,7 +1019,9 @@ def _roll_eval_from_data(project: dict, roll: dict, layout, placements, errors, 
     if layout is not None:
         mp.set_units(project["displayUnit"])
         try:
-            svg = layout.to_svg_string(title=roll.get("name") or None)
+            # The editor preview page matches the roll rectangle exactly
+            # (origin 0,0, width = roll width, no footer/info margin).
+            svg = layout.to_svg_string(title=roll.get("name") or None, margin=0, show_info=False)
         finally:
             mp.set_units(project["unit"])
     records = []

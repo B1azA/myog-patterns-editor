@@ -92,6 +92,8 @@ test("piece editor: variables, invalid-state resilience, annotations, holes, ope
   await openApp(page);
   await buildRectanglePiece(page);
   await expect(page.locator(".svg-preview-layer svg text.edge-label")).toHaveCount(4);
+  // Piece preview stays transparent so the canvas theme/grid shows through.
+  await expect(page.locator(".svg-preview-layer.world")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 
   // Global variable drives a point coordinate.
   const leftPanel = page.locator("aside.panel").first();
@@ -404,6 +406,9 @@ test("sheet and fabric canvas: zoom, grid, clamped dragging, arrow keys and nume
   await page.waitForTimeout(350);
   await page.getByRole("button", { name: "+ First piece" }).click();
   await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
+  const sheetPaper = page.locator(".svg-preview-layer.world");
+  await expect(sheetPaper).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  expect(await sheetPaper.evaluate((element) => getComputedStyle(element).boxShadow)).toContain("rgb(17, 17, 17)");
   const stage = page.locator(".svg-stage");
   let stageBox = await stage.boundingBox();
   if (!stageBox) throw new Error("Sheet stage missing");
@@ -500,10 +505,11 @@ test("sheet and fabric canvas: zoom, grid, clamped dragging, arrow keys and nume
   await page.mouse.up();
   await page.waitForTimeout(450);
   const rollClamped = await rollRect.boundingBox();
-  expect(rollClamped!.x).toBeGreaterThanOrEqual(stageBox.x - 2);
-  expect(rollClamped!.x + rollClamped!.width).toBeLessThanOrEqual(stageBox.x + stageBox.width + 2);
-  expect(rollClamped!.y).toBeGreaterThanOrEqual(stageBox.y - 2);
-  expect(rollClamped!.y + rollClamped!.height).toBeLessThanOrEqual(stageBox.y + stageBox.height + 2);
+  const rollOutlineBox = await page.locator("rect.roll-outline").boundingBox();
+  if (!rollOutlineBox) throw new Error("Roll outline missing");
+  expect(rollClamped!.x).toBeGreaterThanOrEqual(rollOutlineBox.x - 2);
+  expect(rollClamped!.x + rollClamped!.width).toBeLessThanOrEqual(rollOutlineBox.x + rollOutlineBox.width + 2);
+  expect(rollClamped!.y).toBeGreaterThanOrEqual(rollOutlineBox.y - 2);
   await expect(page.locator(".error-box")).toHaveCount(0);
   await page.getByRole("button", { name: "Fit roll" }).click();
   await page.waitForTimeout(200);
@@ -1212,13 +1218,19 @@ test("fabric roll: fixed 150 cm outline and piece-to-piece snapping with guides"
   await expect(snapCheckbox).not.toBeChecked();
   await expect(page.locator(".stage-help")).toContainText("roll 150.0 cm wide");
 
-  // The drawn roll outline is exactly the configured 150 cm width (plus the 2 x 15 mm SVG page margins).
+  // The white preview paper and the drawn roll outline both start at (0, 0)
+  // and match the configured 150 cm width exactly.
   const preview = page.locator(".svg-preview-layer.world");
+  await expect(preview).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  expect(await preview.evaluate((element) => getComputedStyle(element).boxShadow)).toContain("rgb(17, 17, 17)");
   const previewBox = await preview.boundingBox();
   const outline = page.locator("rect.roll-outline");
   const outlineBox = await outline.boundingBox();
   if (!previewBox || !outlineBox) throw new Error("Roll preview or outline missing");
-  expect(Math.abs(outlineBox.width / previewBox.width - 150 / 153)).toBeLessThan(0.01);
+  expect(Math.abs(previewBox.width - outlineBox.width)).toBeLessThan(1.5);
+  expect(Math.abs(previewBox.x - outlineBox.x)).toBeLessThan(1.5);
+  expect(Math.abs(previewBox.y - outlineBox.y)).toBeLessThan(1.5);
+  expect(Math.abs(previewBox.height - outlineBox.height)).toBeLessThan(1.5);
 
   // Place the two pieces at known coordinates without grid snapping.
   const cards = placements.locator(".card");
@@ -1264,6 +1276,49 @@ test("fabric roll: fixed 150 cm outline and piece-to-piece snapping with guides"
   await expect(page.locator(".warning-box").first()).toContainText("overlap");
   const outlineAfterDrag = await outline.boundingBox();
   expect(Math.abs(outlineAfterDrag!.width - outlineBox.width)).toBeLessThan(1);
+
+  // Even when zoomed in (roll edges outside the viewport), dragging clamps to
+  // the roll edges themselves: X = 0 and X = roll width - piece width.
+  await setPlacement(1, "30", "10");
+  await page.waitForTimeout(350);
+  await page.getByRole("button", { name: "Fit roll" }).click();
+  await page.waitForTimeout(200);
+  const stage = page.locator(".svg-stage");
+  const stageBox = await stage.boundingBox();
+  if (!stageBox) throw new Error("Fabric stage missing");
+  const rectsForEdge = page.locator('svg.overlay rect[style*="cursor:move"]');
+  const selectedBox = await rectsForEdge.nth(1).boundingBox();
+  if (!selectedBox) throw new Error("Selected fabric piece missing");
+  // Zoom around the piece so the full 150 cm roll no longer fits in the viewport.
+  await page.mouse.move(selectedBox.x + selectedBox.width / 2, selectedBox.y + selectedBox.height / 2);
+  await page.mouse.wheel(0, -900);
+  await page.waitForTimeout(200);
+  const zoomedPiece = await rectsForEdge.nth(1).boundingBox();
+  if (!zoomedPiece) throw new Error("Zoomed fabric piece missing");
+  await page.mouse.move(zoomedPiece.x + zoomedPiece.width / 2, zoomedPiece.y + zoomedPiece.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(stageBox.x + stageBox.width + 4000, zoomedPiece.y + zoomedPiece.height / 2, { steps: 6 });
+  await page.mouse.up();
+  const subText = await cards.nth(1).locator(".sub").innerText();
+  const widthMatch = subText.match(/(\d+(?:\.\d+)?) cm ×/);
+  if (!widthMatch) throw new Error(`Cannot parse piece width from: ${subText}`);
+  const pieceWidthCm = Number(widthMatch[1]);
+  const maxX = 150 - pieceWidthCm;
+  await expect
+    .poll(async () => Number(await cards.nth(1).locator('input[type="number"]').nth(0).inputValue()))
+    .toBeCloseTo(maxX, 2);
+
+  await page.getByRole("button", { name: "Fit roll" }).click();
+  await page.waitForTimeout(200);
+  const resetBoxes = await Promise.all([0, 1].map(async (index) => (await rectsForEdge.nth(index).boundingBox())!));
+  const rightmost = [...resetBoxes].sort((a, b) => b.x - a.x)[0];
+  await page.mouse.move(rightmost.x + rightmost.width / 2, rightmost.y + rightmost.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(stageBox.x - 500, rightmost.y + rightmost.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => Number(await cards.nth(1).locator('input[type="number"]').nth(0).inputValue()))
+    .toBeCloseTo(0, 4);
 });
 
 test("project files: save, new, load, validation errors and autosave restore", async ({ page }) => {

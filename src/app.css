@@ -55,6 +55,7 @@
   --placement-text: #165344;
   --placement-fill: rgba(31, 111, 92, 0.10);
   --handle-fill: #ffffff;
+  --paper-border: #111111;
   --grain-fill: rgba(217, 119, 6, 0.08);
   --grain-stroke: #b45309;
   --point-default-fill: #ffffff;
@@ -541,7 +542,20 @@ label.check {
 .svg-preview-layer.world {
   inset: auto;
   transform-origin: 0 0;
+  background: transparent;
+}
+
+.svg-preview-layer.world.paper {
   background: #ffffff;
+  box-shadow:
+    0 0 0 1.5px var(--paper-border),
+    0 4px 14px rgba(0, 0, 0, 0.14);
+}
+
+:root[data-theme="dark"] .svg-preview-layer.world.paper {
+  box-shadow:
+    0 0 0 1.5px #000000,
+    0 4px 16px rgba(0, 0, 0, 0.5);
 }
 
 .svg-preview-layer svg {
