@@ -8,6 +8,13 @@
     finalConnectionTargetId,
   } from "../connections";
   import { hasOpenModal, isEditableTarget } from "../shortcuts";
+  import {
+    anchorHasCurvePosition,
+    measureAlongSegment,
+    nearestCurveSnap,
+    straightDistance,
+    type MeasureAnchor,
+  } from "../canvas/measure";
   import ConnectionEditor from "./ConnectionEditor.svelte";
   import InternalSeamEditor from "./InternalSeamEditor.svelte";
   import HintSelect from "./HintSelect.svelte";
@@ -31,6 +38,7 @@
     ConnectionType,
     HoleDef,
     InternalSeamDef,
+    MeasurePathEval,
     OperationDef,
     OperationType,
     PieceDef,
@@ -62,6 +70,11 @@
   let connectionMode = $state(false);
   let seamDrawMode = $state(false);
   let seamDraftNodes = $state<{ x: number; y: number }[]>([]);
+  let measureMode = $state(false);
+  let measureAlong = $state(false);
+  let measurePoints = $state<MeasureAnchor[]>([]);
+  let measureHover = $state<MeasureAnchor | null>(null);
+  let measureNotice = $state<string | null>(null);
   let connectionDialogId = $state<string | null>(null);
   let selectedConnectionId = $state<string | null>(null);
   let activeMultiConnectionId = $state<string | null>(null);
@@ -251,6 +264,72 @@
   );
   const seamDraftPoints = $derived(
     seamDraftViews.map((point) => `${point.sx.toFixed(2)},${point.sy.toFixed(2)}`).join(" "),
+  );
+
+  const measurePaths = $derived<MeasurePathEval[]>(evaluation?.measurePaths ?? []);
+
+  interface MeasureSegmentInfo {
+    a: MeasureAnchor;
+    b: MeasureAnchor;
+    valid: boolean;
+    distanceBase: number;
+    pathLabel?: string;
+  }
+
+  function formatMeasure(baseDistance: number): string {
+    return formatLength(baseDistance * baseFactor, displayUnit, 2);
+  }
+
+  const measureSegments = $derived.by<MeasureSegmentInfo[]>(() => {
+    const segments: MeasureSegmentInfo[] = [];
+    for (let index = 1; index < measurePoints.length; index += 1) {
+      const a = measurePoints[index - 1];
+      const b = measurePoints[index];
+      if (measureAlong) {
+        const along = measureAlongSegment(a, b, measurePaths, 1e-3);
+        if (along) {
+          segments.push({ a, b, valid: true, distanceBase: along.length, pathLabel: along.pathLabel });
+        } else {
+          segments.push({ a, b, valid: false, distanceBase: 0 });
+        }
+      } else {
+        segments.push({ a, b, valid: true, distanceBase: straightDistance(a, b) });
+      }
+    }
+    return segments;
+  });
+  const measureAllValid = $derived(measureSegments.every((segment) => segment.valid));
+  const measureTotalBase = $derived(
+    measureAllValid ? measureSegments.reduce((sum, segment) => sum + segment.distanceBase, 0) : null,
+  );
+  const measurePointViews = $derived(
+    measurePoints.map((point, index) => ({
+      index,
+      sx: worldToScreenX(point.x),
+      sy: worldToScreenY(point.y),
+    })),
+  );
+  const measureSegmentViews = $derived(
+    measureSegments.map((segment) => {
+      const x1 = worldToScreenX(segment.a.x);
+      const y1 = worldToScreenY(segment.a.y);
+      const x2 = worldToScreenX(segment.b.x);
+      const y2 = worldToScreenY(segment.b.y);
+      return { ...segment, x1, y1, x2, y2, midX: (x1 + x2) / 2, midY: (y1 + y2) / 2 };
+    }),
+  );
+  const measureHoverView = $derived(
+    measureHover
+      ? {
+          sx: worldToScreenX(measureHover.x),
+          sy: worldToScreenY(measureHover.y),
+          snap: measureHover.snap,
+          label:
+            measureHover.snap === "point"
+              ? `Point ${measureHover.label ?? ""}`
+              : measureHover.label ?? (measureHover.snap === "curve" ? "Curve" : ""),
+        }
+      : null,
   );
 
   const dialogIndex = $derived(
@@ -516,6 +595,7 @@
       connectionMode = false;
       connectionDialogId = null;
       activeMultiConnectionId = null;
+      stopMeasureMode();
       if (nudgeTimer) {
         clearTimeout(nudgeTimer);
         nudgeTimer = null;
@@ -830,6 +910,7 @@
       activeMultiConnectionId = null;
       seamDrawMode = false;
       seamDraftNodes = [];
+      stopMeasureMode();
     }
   }
 
@@ -867,7 +948,110 @@
     seamDraftNodes = [];
     addPointMode = false;
     connectionMode = false;
+    stopMeasureMode();
     activeMultiConnectionId = null;
+  }
+
+  // -------------------------------------------------------------- measure --
+
+  function stopMeasureMode(): void {
+    measureMode = false;
+    measurePoints = [];
+    measureHover = null;
+    measureNotice = null;
+  }
+
+  function toggleMeasureMode(): void {
+    if (!piece) return;
+    if (measureMode) {
+      stopMeasureMode();
+      return;
+    }
+    measureMode = true;
+    measureAlong = false;
+    measurePoints = [];
+    measureHover = null;
+    measureNotice = null;
+    addPointMode = false;
+    connectionMode = false;
+    activeMultiConnectionId = null;
+    seamDrawMode = false;
+    seamDraftNodes = [];
+    selectedPointId = null;
+    selectedConnectionId = null;
+  }
+
+  function setMeasureAlong(next: boolean): void {
+    measureAlong = next;
+    measureNotice = null;
+  }
+
+  function findMeasureSnap(clientX: number, clientY: number): MeasureAnchor {
+    const local = clientToLocal(clientX, clientY);
+    const world = localToWorld(local.x, local.y);
+    const pointRadius = 13 / scale;
+    let nearestPoint: WorldPoint | null = null;
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    for (const point of worldPoints) {
+      const distance = Math.hypot(point.x - world.x, point.y - world.y);
+      if (distance <= pointRadius && distance < nearestDistance) {
+        nearestPoint = point;
+        nearestDistance = distance;
+      }
+    }
+    if (nearestPoint) {
+      return {
+        x: nearestPoint.x,
+        y: nearestPoint.y,
+        snap: "point",
+        label: nearestPoint.name,
+      };
+    }
+    const curveRadius = 10 / scale;
+    const curve = nearestCurveSnap(measurePaths, world.x, world.y);
+    if (curve && curve.distance <= curveRadius) {
+      return {
+        x: curve.x,
+        y: curve.y,
+        snap: "curve",
+        label: curve.pathLabel,
+        pathId: curve.pathId,
+        along: curve.along,
+      };
+    }
+    return { x: roundClean(world.x, 4), y: roundClean(world.y, 4), snap: "free" };
+  }
+
+  function addMeasureAnchor(anchor: MeasureAnchor): void {
+    if (measureAlong) {
+      if (anchor.snap === "free") {
+        measureNotice = "Snap to a curve or a point on a curve to measure along it.";
+        return;
+      }
+      if (measurePoints.length > 0) {
+        const previous = measurePoints[measurePoints.length - 1];
+        if (!measureAlongSegment(previous, anchor, measurePaths, 1e-3)) {
+          measureNotice = "Those points are not on the same continuous curve.";
+          return;
+        }
+      } else if (!anchorHasCurvePosition(anchor, measurePaths, 1e-3)) {
+        measureNotice = "That point is not on a measurable curve.";
+        return;
+      }
+    }
+    measurePoints = [...measurePoints, anchor];
+    measureNotice = null;
+  }
+
+  function undoMeasurePoint(): void {
+    if (measurePoints.length === 0) return;
+    measurePoints = measurePoints.slice(0, -1);
+    measureNotice = null;
+  }
+
+  function clearMeasurement(): void {
+    measurePoints = [];
+    measureNotice = null;
   }
 
   function patchInternalSeam(id: string, patch: Partial<InternalSeamDef>, key: string): void {
@@ -903,6 +1087,7 @@
     addPointMode = false;
     seamDrawMode = false;
     seamDraftNodes = [];
+    stopMeasureMode();
     activeMultiConnectionId = null;
   }
 
@@ -950,6 +1135,10 @@
     }
     if (event.button !== 0) return;
     selectedConnectionId = null;
+    if (measureMode) {
+      addMeasureAnchor(findMeasureSnap(event.clientX, event.clientY));
+      return;
+    }
     if (seamDrawMode) {
       if (event.detail >= 2 && seamDraftNodes.length >= 2) {
         finishSeamDraft();
@@ -1060,6 +1249,10 @@
         centerX: panning.startCenterX - (event.clientX - panning.startClientX) / currentScale,
         centerY: panning.startCenterY - (event.clientY - panning.startClientY) / currentScale,
       };
+      return;
+    }
+    if (measureMode) {
+      measureHover = findMeasureSnap(event.clientX, event.clientY);
       return;
     }
     if (!dragging || dragging.pointerId !== event.pointerId) return;
@@ -1183,6 +1376,10 @@
     if (hasOpenModal()) return;
     if (event.key === "Escape") {
       let handled = false;
+      if (measureMode) {
+        stopMeasureMode();
+        handled = true;
+      }
       if (seamDrawMode) {
         cancelSeamDraw();
         handled = true;
@@ -1248,6 +1445,11 @@
       snapToGrid = !snapToGrid;
       return;
     }
+    if (plain && !event.shiftKey && lower === "m") {
+      event.preventDefault();
+      toggleMeasureMode();
+      return;
+    }
     if (seamDrawMode && key === "Enter") {
       event.preventDefault();
       finishSeamDraft();
@@ -1271,6 +1473,11 @@
       return;
     }
     if (plain && (key === "Delete" || key === "Backspace")) {
+      if (measureMode) {
+        event.preventDefault();
+        undoMeasurePoint();
+        return;
+      }
       if (selectedConnectionId) {
         event.preventDefault();
         removeConnection(selectedConnectionId);
@@ -1807,7 +2014,7 @@
         Add connection
       </button>
       <button
-        class="btn"
+        class="btn small"
         class:primary={seamDrawMode}
         onclick={toggleSeamDrawMode}
         disabled={!piece}
@@ -1815,6 +2022,16 @@
         aria-pressed={seamDrawMode}
       >
         {seamDrawMode ? (seamDraftNodes.length >= 2 ? "Finish seam" : "Cancel seam") : "Draw seam"}
+      </button>
+      <button
+        class="btn small"
+        class:primary={measureMode}
+        onclick={toggleMeasureMode}
+        disabled={!piece}
+        data-hint={HINTS.measure}
+        aria-pressed={measureMode}
+      >
+        Measure
       </button>
       <span class="spacer"></span>
       <div class="row" role="group" aria-label="Canvas zoom">
@@ -1850,7 +2067,8 @@
         <svg
           bind:this={overlaySvg}
           class="overlay"
-          class:pointer={addPointMode || connectionMode || seamDrawMode}
+          class:pointer={addPointMode || connectionMode || seamDrawMode || measureMode}
+          class:measuring={measureMode}
           class:panning={panning !== null}
           class:dragging-point={dragging !== null}
           width={stageW}
@@ -1859,6 +2077,9 @@
           onpointermove={handlePointerMove}
           onpointerup={handlePointerUp}
           onpointercancel={handlePointerUp}
+          onpointerleave={() => {
+            if (measureMode) measureHover = null;
+          }}
         >
           <rect x="0" y="0" width={stageW} height={stageH} fill="transparent" onpointerdown={handleBackgroundPointerDown} />
           {#if sketchViews.length > 0}
@@ -1947,7 +2168,98 @@
               >{ghostView.name}</text>
             </g>
           {/if}
+          {#if measureMode}
+            <g class="measure-overlay" pointer-events="none">
+              {#each measureSegmentViews as segment, index (index)}
+                <line
+                  class={`measure-segment${segment.valid ? "" : " invalid"}`}
+                  x1={segment.x1}
+                  y1={segment.y1}
+                  x2={segment.x2}
+                  y2={segment.y2}
+                />
+                {#if segment.valid}
+                  <text class="measure-segment-label" x={segment.midX} y={segment.midY - 7}>{formatMeasure(segment.distanceBase)}</text>
+                {/if}
+              {/each}
+              {#each measurePointViews as point, index (index)}
+                <g class="measure-vertex" transform={`translate(${point.sx} ${point.sy})`}>
+                  <circle r="7" />
+                  <text x="0" y="3.5">{index + 1}</text>
+                </g>
+              {/each}
+              {#if measureHoverView}
+                <g class="measure-snap" transform={`translate(${measureHoverView.sx} ${measureHoverView.sy})`}>
+                  {#if measureHoverView.snap === "point"}
+                    <rect class="measure-snap-ring" x="-9" y="-9" width="18" height="18" />
+                  {:else}
+                    <circle class="measure-snap-ring" r="9" />
+                  {/if}
+                  {#if measureHoverView.label}
+                    <text class="measure-snap-label" x="13" y="-11">{measureHoverView.label}</text>
+                  {/if}
+                </g>
+              {/if}
+            </g>
+          {/if}
         </svg>
+        {#if measureMode}
+          <div class="measure-hud" role="region" aria-label="Measurement">
+            <div class="measure-hud-head">
+              <strong>Measure</strong>
+              <div class="row" role="group" aria-label="Measurement mode">
+                <button
+                  type="button"
+                  class="btn small"
+                  class:primary={!measureAlong}
+                  onclick={() => setMeasureAlong(false)}
+                  data-hint={HINTS.measureStraight}
+                  aria-pressed={!measureAlong}
+                >Straight</button>
+                <button
+                  type="button"
+                  class="btn small"
+                  class:primary={measureAlong}
+                  onclick={() => setMeasureAlong(true)}
+                  data-hint={HINTS.measureAlong}
+                  aria-pressed={measureAlong}
+                >Along curve</button>
+              </div>
+            </div>
+            <div class="measure-total">
+              {#if measurePoints.length < 2}
+                <span class="muted small">Click a point or any curve to start</span>
+              {:else if measureTotalBase === null}
+                <span class="measure-invalid">Not measurable along one curve</span>
+              {:else}
+                <span>Total</span> <strong>{formatMeasure(measureTotalBase)}</strong>
+              {/if}
+            </div>
+            {#if measureNotice}
+              <div class="measure-notice">{measureNotice}</div>
+            {/if}
+            {#if measureSegments.length > 0}
+              <div class="measure-segments">
+                {#each measureSegments as segment, index (index)}
+                  <div class="measure-row" class:invalid={!segment.valid}>
+                    <span>{index + 1} → {index + 2}</span>
+                    <span>
+                      {#if segment.valid}
+                        {formatMeasure(segment.distanceBase)}{#if measureAlong && segment.pathLabel} · {segment.pathLabel}{/if}
+                      {:else}
+                        not on one curve
+                      {/if}
+                    </span>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+            <div class="row wrap measure-actions">
+              <button type="button" class="btn small" onclick={undoMeasurePoint} disabled={measurePoints.length === 0}>Undo last</button>
+              <button type="button" class="btn small" onclick={clearMeasurement} disabled={measurePoints.length === 0}>Clear</button>
+            </div>
+          </div>
+        {/if}
         {#if !piece}
           <div class="stage-empty">Select or create a piece in the left panel.</div>
         {:else if !evaluation}
@@ -1986,7 +2298,9 @@
         {/if}
         {#if piece}
           <div class="stage-note">
-            {#if seamDrawMode}
+            {#if measureMode}
+              Measure mode: click a point or any curve to snap · Backspace removes last point · Esc stops
+            {:else if seamDrawMode}
               Draw internal seam: click the canvas to add nodes ({seamDraftNodes.length}) · Enter or double-click finishes · Esc cancels
             {:else if connectionMode}
               {#if connectionType === "close"}

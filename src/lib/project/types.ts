@@ -362,6 +362,15 @@ export interface InternalSeamEval {
   lengthMm: number;
 }
 
+export interface MeasurePathEval {
+  id: string;
+  kind: "cut" | "stitch" | "holeCut" | "holeStitch" | "internalSeam";
+  label: string;
+  closed: boolean;
+  /** Polyline in project base units. */
+  points: [number, number][];
+}
+
 export interface PieceEval {
   ok: boolean;
   errors: EvalError[];
@@ -369,6 +378,7 @@ export interface PieceEval {
   preview: PiecePreviewInfo | null;
   evaluatedPoints?: WorldPoint[];
   internalSeams?: InternalSeamEval[];
+  measurePaths?: MeasurePathEval[];
   boundsMm?: [number, number, number, number];
   outlineBoundsMm?: [number, number, number, number];
   areaMm2?: number;

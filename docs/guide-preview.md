@@ -34,6 +34,13 @@ Before laying the piece out, take a moment to explore the canvas and preview.
 ![Dark theme piece preview](assets/piece-dark.jpg){ .doc-shot }
 <p class="doc-caption">The same piece in dark theme: the preview colours adapt while the canvas stays readable.</p>
 
+## Checking distances
+
+Click **Measure** (`M`) to temporarily snap to points and curves of the piece
+and read segment lengths and the total. Switch between **Straight** and **Along
+curve** in the measurement HUD. `Backspace` removes the last point and `Esc`
+closes the tool. See [Piece editor](piece-editor.md#measuring-distances).
+
 ## Validation and errors
 
 The inspector badge shows **valid** or **invalid**:

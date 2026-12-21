@@ -998,6 +998,40 @@ def _internal_seams_json(result) -> list[dict]:
     ]
 
 
+def _measure_paths_json(project: dict, result) -> list[dict]:
+    mp.set_units(project["unit"])
+    paths: list[dict] = []
+
+    def add_path(path_id: str, kind: str, label: str, points, closed: bool) -> None:
+        pts = [[float(mp.from_mm(float(x))), float(mp.from_mm(float(y)))] for x, y in points]
+        if len(pts) >= 2:
+            paths.append(
+                {
+                    "id": path_id,
+                    "kind": kind,
+                    "label": label,
+                    "closed": bool(closed),
+                    "points": pts,
+                }
+            )
+
+    add_path("outline:cut", "cut", "Cut line", result.cut, bool(result.closed))
+    add_path("outline:stitch", "stitch", "Stitch line", result.stitch, bool(result.closed))
+    for hole_index, hole in enumerate(getattr(result, "holes", [])):
+        hole_label = hole.label or f"Hole {hole_index + 1}"
+        add_path(f"hole:{hole_index}:cut", "holeCut", f"{hole_label} cut", hole.cut, True)
+        add_path(f"hole:{hole_index}:stitch", "holeStitch", f"{hole_label} stitch", hole.stitch, True)
+    for seam in getattr(result, "internal_seams", []):
+        add_path(
+            f"internal:{seam.index}",
+            "internalSeam",
+            f"Internal seam: {seam.name}",
+            seam.points,
+            False,
+        )
+    return paths
+
+
 def _evaluate_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id: dict) -> dict:
     mp.set_units(project["unit"])
     errors = []
@@ -1013,6 +1047,7 @@ def _evaluate_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id
             "evaluatedPoints": _points_in_base(project, raw_points),
             "edges": [],
             "internalSeams": [],
+            "measurePaths": [],
         }
     edges = _edges_json(result)
     try:
@@ -1045,6 +1080,7 @@ def _evaluate_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id
         "grainline": result.grainline,
         "edges": edges,
         "internalSeams": _internal_seams_json(result),
+        "measurePaths": _measure_paths_json(project, result),
         "metadata": {
             "label": result.label,
             "qty": result.qty,

@@ -1887,6 +1887,62 @@ test("project files: save, new, load, validation errors and autosave restore", a
   await expect(page.locator(".svg-preview-layer svg text.edge-label")).toHaveCount(4);
 });
 
+test("measure tool snaps to points and curves with straight and along-curve modes", async ({ page }) => {
+  await page.goto("/?example=stuff-sack", { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });
+  await page.locator(".toolbar-row").getByRole("button", { name: "Measure", exact: true }).click();
+  const hud = page.locator(".measure-hud");
+  await expect(hud).toBeVisible();
+  await expect(page.locator(".stage-note")).toContainText("Measure mode");
+
+  const dots = page.locator("svg.overlay g.point-handle circle.point-dot");
+  const p1 = await centerOf(dots.nth(0));
+  const p2 = await centerOf(dots.nth(1));
+  const p3 = await centerOf(dots.nth(2));
+  await page.mouse.click(p1.x, p1.y);
+  await expect(hud).toContainText("Click a point or any curve to start");
+  await page.mouse.click(p2.x, p2.y);
+  await expect(hud.locator(".measure-total")).toContainText("30.00 cm");
+  await expect(hud.locator(".measure-row")).toHaveCount(1);
+  await expect(hud.locator(".measure-row").first()).toContainText("30.00 cm");
+
+  await page.mouse.click(p3.x, p3.y);
+  await expect(hud.locator(".measure-total")).toContainText("70.00 cm");
+  await expect(hud.locator(".measure-row")).toHaveCount(2);
+  await expect(hud.locator(".measure-row").nth(1)).toContainText("40.00 cm");
+
+  await page.keyboard.press("Backspace");
+  await expect(hud.locator(".measure-total")).toContainText("30.00 cm");
+  await expect(hud.locator(".measure-row")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".measure-hud")).toHaveCount(0);
+
+  // Along-curve mode measures arc length on one continuous curve.
+  await page.goto("/?example=feature-playground", { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });
+  await page.locator(".toolbar-row").getByRole("button", { name: "Measure", exact: true }).click();
+  await page.locator(".measure-hud").getByRole("button", { name: "Along curve", exact: true }).click();
+  const curvedDots = page.locator("svg.overlay g.point-handle circle.point-dot");
+  const c1 = await centerOf(curvedDots.nth(0));
+  const c2 = await centerOf(curvedDots.nth(1));
+  await page.mouse.click(c1.x, c1.y);
+  await page.mouse.click(c2.x, c2.y);
+  const curveHud = page.locator(".measure-hud");
+  await expect(curveHud.locator(".measure-total")).toContainText("45.53 cm");
+  await expect(curveHud.locator(".measure-row").first()).toContainText("Stitch line");
+
+  // Points on different continuous curves are rejected in along-curve mode.
+  await curveHud.getByRole("button", { name: "Clear", exact: true }).click();
+  await page.mouse.click(c1.x, c1.y);
+  const seamBox = await page.locator(".piece-preview svg .internal-seam").boundingBox();
+  if (!seamBox) throw new Error("Internal seam preview missing");
+  await page.mouse.click(seamBox.x + seamBox.width / 2, seamBox.y + seamBox.height / 2);
+  await expect(curveHud.locator(".measure-notice")).toContainText("not on the same continuous curve");
+  await expect(curveHud.locator(".measure-row")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".measure-hud")).toHaveCount(0);
+});
+
 test("internal seams can be drawn, edited and included in seam matching", async ({ page }) => {
   await openApp(page);
   await buildRectanglePiece(page);

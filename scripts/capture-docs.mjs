@@ -80,6 +80,17 @@ try {
   await openExample("stuff-sack");
   await shot("overview.jpg");
 
+  // Temporary measurement overlay with straight segments and total length.
+  await page.locator(".toolbar-row").getByRole("button", { name: "Measure", exact: true }).click();
+  const dots = page.locator("svg.overlay g.point-handle circle.point-dot");
+  for (const index of [0, 1, 2]) {
+    const box = await dots.nth(index).boundingBox();
+    if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
+  await page.waitForTimeout(300);
+  await shot("measure-tool.jpg");
+  await page.keyboard.press("Escape");
+
   const leftPanel = page.locator("aside.panel").first();
   await leftPanel.screenshot({ path: path.join(outDir, "guide-variables.jpg"), type: "jpeg", quality: 88 });
   console.log("captured docs/assets/guide-variables.jpg");

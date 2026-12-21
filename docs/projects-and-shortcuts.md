@@ -82,6 +82,7 @@ stepping behaviour).
 | `P` | Toggle Add point mode |
 | `Shift+P` | Add point at 0, 0 |
 | `C` | Toggle Add connection mode |
+| `M` | Toggle temporary Measure tool (snaps to points and curves) |
 | `T` / `Shift+T` | Next / previous connection type |
 | `1`–`9`, `0` | Choose connection type directly (`0` = Close) |
 | `Shift+N` | New blank piece |

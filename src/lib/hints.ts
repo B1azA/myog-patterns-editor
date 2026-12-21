@@ -74,6 +74,11 @@ export const HINTS: Record<string, string> = {
   internalSeamRadius: "Arc radius in project units. Leave empty for half the chord (semicircle); an explicit radius must be at least half the chord.",
   internalSeamArcSide: "Which side of the straight line from the first to second node the arc bulges to.",
   internalSeamLargeArc: "Use the major arc (> 180°) when the radius is larger than half the chord.",
+
+  // Measure tool (temporary, Piece editor only)
+  measure: "Temporarily measure distances on the piece. Click defined points or curves to snap magnetically; distances are the sum of straight segments between clicked points. M toggles the tool, Backspace removes the last point, Esc stops.",
+  measureStraight: "Measure the sum of straight-line distances between consecutive clicked points.",
+  measureAlong: "Measure arc length along a single continuous curve (cut line, stitch line, hole edge or internal seam). Points that are not on the same curve are rejected.",
   notchMode: "Interpret the notch position as a fraction of the edge stitch length or as a distance from the edge start.",
   notchValueAt: "Position along the edge as a fraction of its stitch length (0 = start, 1 = end).",
   notchValueDistance: "Position along the edge as a distance from the edge start in project units.",

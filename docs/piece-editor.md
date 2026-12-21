@@ -110,6 +110,48 @@ When evaluation fails:
 Soft issues, such as a self-intersecting cut line or dropped notches on an edge
 consumed by corner rounding, appear as warnings while the piece stays valid.
 
+## Measuring distances
+
+The **Measure** tool (`M`) is a temporary overlay for checking lengths directly
+on the piece. It is available only in the Piece editor and is never saved in the
+project or exported.
+
+1. Click **Measure** in the canvas toolbar or press `M`.
+2. Click points on the canvas. The cursor snaps magnetically to:
+   - defined piece points (shown as `Point 1`, `Point 2`, …) with priority,
+   - any visible curve – the **cut line**, **stitch line**, **hole** contours
+     (stitch and cut) and **internal seams**.
+   When nothing is in snapping range, a free point is placed at the click.
+3. Keep clicking to build a polyline; the HUD shows each segment length and the
+   **Total** sum. `Backspace`/`Delete` removes the last point; **Undo last** and
+   **Clear** are also in the HUD.
+4. `Esc` or **Measure** again leaves the tool and clears the overlay. Middle
+   mouse dragging pans and the wheel still zooms while measuring.
+
+![Measure tool with straight segments](assets/measure-tool.jpg){ .doc-shot }
+<p class="doc-caption">Measure mode snapping to three points of the stuff sack: two straight segments of 30 cm and 40 cm and the 70 cm total. The HUD lets you switch between Straight and Along curve modes.</p>
+
+### Straight vs. Along curve
+
+- **Straight** (default) – total is the sum of straight-line distances between
+  consecutive clicked points (chords).
+- **Along curve** – each segment is measured as arc length **along one
+  continuous curve**: the whole cut loop, the whole stitch loop, a hole contour
+  (stitch or cut), or one internal seam. For closed loops the shorter arc
+  between the two points is used; add intermediate points to follow a longer
+  route.
+  - Both endpoints must lie on the same continuous curve. If they do not (for
+    example one point on the stitch outline and one on an internal seam), the
+    point is rejected with a notice and no invalid segment is added.
+  - Defined points at rounded corners that are not on the curve itself are
+    rejected in this mode; snap directly to the curve instead.
+  - The segment row shows the curve name, e.g. `· Stitch line`.
+
+Measurements use the current **Display / export** unit and update if it is
+switched. Snapping tolerance is constant on screen (about 10–13 px), so it works
+the same at any zoom. Measurement geometry comes from the built piece result, so
+it follows corners, curves, fillets, holes and internal seams accurately.
+
 ## Hints
 
 Hover labels, inputs, buttons or dropdown options for a moment, or focus them

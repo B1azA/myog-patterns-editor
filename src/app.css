@@ -606,6 +606,157 @@ label.check {
   stroke-width: 1.3px;
 }
 
+.measure-hud {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 6;
+  width: min(300px, calc(100% - 20px));
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  /* Let canvas clicks pass through the panel except its buttons. */
+  pointer-events: none;
+  user-select: none;
+}
+
+.measure-hud button {
+  pointer-events: auto;
+}
+
+.measure-hud-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.measure-total {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.measure-total strong {
+  font-size: 15px;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.measure-invalid,
+.measure-notice {
+  color: var(--danger);
+}
+
+.measure-notice {
+  margin-bottom: 6px;
+  font-size: 11.5px;
+}
+
+.measure-segments {
+  border-top: 1px solid var(--line);
+  padding-top: 5px;
+  margin-bottom: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.measure-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.measure-row span:first-child {
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.measure-row.invalid {
+  color: var(--danger);
+}
+
+.measure-actions {
+  justify-content: flex-end;
+}
+
+.measure-overlay {
+  color: #b45309;
+}
+
+.measure-segment {
+  stroke: #d97706;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.measure-segment.invalid {
+  stroke: var(--danger);
+  stroke-dasharray: 5 4;
+}
+
+.measure-vertex circle {
+  fill: var(--panel);
+  stroke: #b45309;
+  stroke-width: 2.2;
+}
+
+.measure-vertex text,
+.measure-segment-label,
+.measure-snap-label {
+  font-size: 11px;
+  font-weight: 700;
+  fill: #92400e;
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  text-anchor: middle;
+  user-select: none;
+}
+
+.measure-vertex text {
+  dominant-baseline: central;
+}
+
+.measure-snap-ring {
+  fill: rgba(245, 158, 11, 0.16);
+  stroke: #d97706;
+  stroke-width: 2;
+}
+
+.measure-snap-label {
+  text-anchor: start;
+}
+
+[data-theme="dark"] .measure-segment,
+[data-theme="dark"] .measure-vertex circle,
+[data-theme="dark"] .measure-snap-ring {
+  stroke: #fbbf24;
+}
+
+[data-theme="dark"] .measure-vertex text,
+[data-theme="dark"] .measure-segment-label,
+[data-theme="dark"] .measure-snap-label {
+  fill: #fde68a;
+  stroke: #16211d;
+}
+
+.svg-stage > svg.overlay.measuring .point-handle,
+.svg-stage > svg.overlay.measuring .connection-hit {
+  pointer-events: none;
+}
+
 .seam-draft-line {
   fill: none;
   stroke: var(--placement-accent);

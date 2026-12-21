@@ -44,6 +44,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["P"], label: "Toggle Add point mode" },
       { keys: ["Shift", "P"], label: "Add point at 0, 0" },
       { keys: ["C"], label: "Toggle Add connection mode" },
+      { keys: ["M"], label: "Toggle Measure mode" },
       { keys: ["T"], label: "Next connection type" },
       { keys: ["Shift", "T"], label: "Previous connection type" },
       { keys: ["1", "–", "9", "0"], label: "Choose connection type directly (0 = Close)" },
