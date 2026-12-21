@@ -30,13 +30,14 @@
   let immediateEvalNext = false;
   let autoBusy = $state(false);
   let exportBusy = $state(false);
-  let snapToGrid = $state(true);
+  let snapToGrid = $state(false);
   let showGrid = $state(true);
   let gridStep = $state(1);
   let viewedRollId: string | null = null;
   let needsFit = true;
   let fitOnNextEval = false;
   let nudgeTimer: ReturnType<typeof setTimeout> | null = null;
+  let guides = $state<{ x: number | null; y: number | null }>({ x: null, y: null });
 
   let ghost = $state<{
     placementId: string;
@@ -117,10 +118,12 @@
     }),
   );
 
+  const rollWidthMm = $derived(roll ? roll.width * baseFactor : 0);
+
   const previewWorldStyle = $derived.by(() => {
     const size = previewSize;
     if (!visibleSvg || !size) return "";
-    const pageW = size.widthMm + 2 * ROLL_MARGIN_MM;
+    const pageW = (roll ? rollWidthMm : size.widthMm) + 2 * ROLL_MARGIN_MM;
     const pageH = Math.max(size.lengthMm, 1) + 2 * ROLL_MARGIN_MM + ROLL_EXTRA_BOTTOM_MM;
     const left = stageW / 2 + (-ROLL_MARGIN_MM - view.centerX) * view.zoom;
     const top = stageH / 2 + (-ROLL_MARGIN_MM - view.centerY) * view.zoom;
@@ -176,7 +179,8 @@
 
   const rollRect = $derived.by(() => {
     if (!roll) return null;
-    const widthMm = currentEval?.widthMm ?? roll.width * baseFactor;
+    // Always draw the roll at its configured width, independent of where pieces sit.
+    const widthMm = roll.width * baseFactor;
     const lengthMm = Math.max(currentEval?.lengthMm ?? 0, 1);
     return {
       sx: worldToScreenX(0),
@@ -199,6 +203,7 @@
         nudgeTimer = null;
       }
       ghost = null;
+      guides = { x: null, y: null };
     }
   });
 
@@ -207,7 +212,7 @@
     const data = currentEval;
     if (!active || !data || stageW < 2 || stageH < 2) return;
     if (!needsFit && !fitOnNextEval) return;
-    fitRoll(data.widthMm, Math.max(data.lengthMm, 1));
+    fitRoll(rollWidthMm || data.widthMm, Math.max(data.lengthMm, 1));
     needsFit = false;
     fitOnNextEval = false;
   });
@@ -490,7 +495,7 @@
   }
 
   function fitRollView(): void {
-    if (currentEval) fitRoll(currentEval.widthMm, Math.max(currentEval.lengthMm, 1));
+    if (currentEval) fitRoll(rollWidthMm || currentEval.widthMm, Math.max(currentEval.lengthMm, 1));
   }
 
   function removePlacement(id: string | undefined = app.ui.selectedPlacementId ?? undefined): void {
@@ -789,6 +794,7 @@
       centerY,
       committedRevision: null,
     };
+    guides = { x: null, y: null };
     overlaySvg?.setPointerCapture?.(event.pointerId);
   }
 
@@ -840,6 +846,7 @@
       centerY,
       committedRevision: null,
     };
+    guides = { x: null, y: null };
     overlaySvg?.setPointerCapture?.(event.pointerId);
   }
 
@@ -871,6 +878,52 @@
       x = Math.round(x / gridStep) * gridStep;
       y = Math.round(y / gridStep) * gridStep;
     }
+    // Snap edges and centres to other pieces, like the Sheet editor.
+    const threshold = Math.max(2.5 / baseFactor, 8 / Math.max(view.zoom * baseFactor, 1e-6));
+    const others = (currentEval?.placements ?? [])
+      .filter((item) => item.id !== drag!.placementId)
+      .map((item) => ({
+        x0: item.lowMm[0] / baseFactor,
+        x1: item.highMm[0] / baseFactor,
+        y0: item.lowMm[1] / baseFactor,
+        y1: item.highMm[1] / baseFactor,
+      }));
+    let bestDx = Infinity;
+    let guideX: number | null = null;
+    const draggedXAnchors = [x, x + drag.widthBase / 2, x + drag.widthBase];
+    for (const box of others) {
+      const otherXAnchors = [box.x0, (box.x0 + box.x1) / 2, box.x1];
+      for (const dragged of draggedXAnchors) {
+        for (const other of otherXAnchors) {
+          const diff = other - dragged;
+          if (Math.abs(diff) <= threshold && Math.abs(diff) < Math.abs(bestDx)) {
+            bestDx = diff;
+            guideX = other;
+          }
+        }
+      }
+    }
+    let bestDy = Infinity;
+    let guideY: number | null = null;
+    const draggedYAnchors = [y, y + drag.heightBase / 2, y + drag.heightBase];
+    for (const box of others) {
+      const otherYAnchors = [box.y0, (box.y0 + box.y1) / 2, box.y1];
+      for (const dragged of draggedYAnchors) {
+        for (const other of otherYAnchors) {
+          const diff = other - dragged;
+          if (Math.abs(diff) <= threshold && Math.abs(diff) < Math.abs(bestDy)) {
+            bestDy = diff;
+            guideY = other;
+          }
+        }
+      }
+    }
+    if (Number.isFinite(bestDx)) x += bestDx;
+    if (Number.isFinite(bestDy)) y += bestDy;
+    guides = {
+      x: guideX === null ? null : guideX * baseFactor,
+      y: guideY === null ? null : guideY * baseFactor,
+    };
     // Keep the piece inside both the roll width and the visible canvas.
     const lowX = roundClean(
       clampFabricLowMm(x * baseFactor, drag.widthMm, drag.visibleMinX, drag.visibleMaxX, drag.rollWidthMm),
@@ -915,6 +968,7 @@
     releasePointerCapture(event);
     const finished = drag;
     drag = null;
+    guides = { x: null, y: null };
     if (ghost && ghost.placementId === finished.placementId) {
       const changed =
         ghost.mode === "move"
@@ -1006,6 +1060,7 @@
       if (drag) {
         releasePointerCapture({ pointerId: drag.pointerId });
         drag = null;
+        guides = { x: null, y: null };
         handled = true;
       }
       if (ghost && ghost.committedRevision === null) {
@@ -1251,16 +1306,27 @@
           <rect x="0" y="0" width={stageW} height={stageH} fill="transparent" onpointerdown={handleBackgroundPointerDown} />
           {#if rollRect}
             <rect
+              class="roll-outline"
               x={rollRect.sx}
               y={rollRect.sy}
               width={rollRect.sw}
               height={rollRect.sh}
-              fill="rgba(31,111,92,0.035)"
-              stroke="#98a59f"
+              fill="var(--roll-fill)"
+              stroke="var(--roll-stroke)"
               stroke-width="1.1"
               stroke-dasharray="5,4"
               pointer-events="none"
             />
+          {/if}
+          {#if guides.x !== null || guides.y !== null}
+            <g pointer-events="none">
+              {#if guides.x !== null}
+                <line class="guide-line" x1={worldToScreenX(guides.x)} y1="0" x2={worldToScreenX(guides.x)} y2={stageH} stroke="var(--guide)" stroke-width="1" stroke-dasharray="5,4" />
+              {/if}
+              {#if guides.y !== null}
+                <line class="guide-line" x1="0" y1={worldToScreenY(guides.y)} x2={stageW} y2={worldToScreenY(guides.y)} stroke="var(--guide)" stroke-width="1" stroke-dasharray="5,4" />
+              {/if}
+            </g>
           {/if}
           {#each placementViews as placement (placement.id)}
             {@const selected = placement.id === app.ui.selectedPlacementId && !placement.ghosted}
@@ -1271,8 +1337,8 @@
                 y={placement.sy}
                 width={placement.sw}
                 height={placement.sh}
-                fill={selected ? "rgba(31,111,92,0.12)" : grainLocked ? "rgba(217,119,6,0.08)" : "transparent"}
-                stroke={selected ? "#1f6f5c" : grainLocked ? "#b45309" : "#7b8a83"}
+                fill={selected ? "var(--placement-fill)" : grainLocked ? "var(--grain-fill)" : "transparent"}
+                stroke={selected ? "var(--placement-accent)" : grainLocked ? "var(--grain-stroke)" : "var(--muted-stroke)"}
                 stroke-width={selected ? 1.8 : 1.1}
                 stroke-dasharray={selected ? undefined : "5,4"}
                 style="cursor:move"
@@ -1284,7 +1350,7 @@
                   y={placement.sy - 8}
                   font-size="12.5"
                   font-weight="650"
-                  fill="#165344"
+                  fill="var(--placement-text)"
                   pointer-events="none"
                 >{labelForPiece(placement.pieceId)}</text>
                 <line
@@ -1292,7 +1358,7 @@
                   y1={placement.topSy}
                   x2={placement.centerSx}
                   y2={placement.topSy - 16}
-                  stroke="#1f6f5c"
+                  stroke="var(--placement-accent)"
                   stroke-width="1.8"
                   pointer-events="none"
                 />
@@ -1300,8 +1366,8 @@
                   cx={placement.centerSx}
                   cy={placement.topSy - 23}
                   r="8"
-                  fill="#ffffff"
-                  stroke="#1f6f5c"
+                  fill="var(--handle-fill)"
+                  stroke="var(--placement-accent)"
                   stroke-width="2"
                   style="cursor:grab"
                   onpointerdown={(event) => startRotate(event, placement.id, placement)}
@@ -1317,12 +1383,12 @@
                   y={ghostView.sy}
                   width={ghostView.sw}
                   height={ghostView.sh}
-                  fill="rgba(37,99,235,0.10)"
-                  stroke="#2563eb"
+                  fill="var(--ghost-fill)"
+                  stroke="var(--ghost-stroke)"
                   stroke-width="2"
                   stroke-dasharray="6,4"
                 />
-                <text x={ghostView.sx} y={ghostView.sy - 8} font-size="12.5" font-weight="700" fill="#1d4ed8">{ghostView.label}</text>
+                <text x={ghostView.sx} y={ghostView.sy - 8} font-size="12.5" font-weight="700" fill="var(--ghost-text)">{ghostView.label}</text>
               </g>
             {:else}
               <g pointer-events="none">
@@ -1332,8 +1398,8 @@
                     y={ghostView.centerSy - ghostView.sh / 2}
                     width={ghostView.sw}
                     height={ghostView.sh}
-                    fill="rgba(37,99,235,0.10)"
-                    stroke="#2563eb"
+                    fill="var(--ghost-fill)"
+                    stroke="var(--ghost-stroke)"
                     stroke-width="2"
                     stroke-dasharray="6,4"
                   />
@@ -1344,7 +1410,7 @@
                   text-anchor="middle"
                   font-size="12.5"
                   font-weight="700"
-                  fill="#1d4ed8"
+                  fill="var(--ghost-text)"
                 >{ghostView.label} · {ghostView.rotationLabel}</text>
               </g>
             {/if}
@@ -1364,7 +1430,7 @@
         {/if}
         {#if roll && currentEval}
           <div class="stage-help">
-            drag empty canvas (or middle mouse) to pan · wheel to zoom · {#if showGrid}grid {gridStep} {baseUnit} · {/if}arrows move selected piece ({baseUnit})
+            roll {formatLength(rollWidthMm, displayUnit, 1)} wide × {formatLength(currentEval.lengthMm, displayUnit, 1)} used · drag empty canvas (or middle mouse) to pan · wheel to zoom · {#if showGrid}grid {gridStep} {baseUnit} · {/if}arrows move selected piece ({baseUnit})
           </div>
         {/if}
         {#if stalePreview}

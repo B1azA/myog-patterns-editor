@@ -142,24 +142,24 @@
       const isStart = point.id === piece?.start.pointId;
       const isLast = !isStart && point.id === lastTargetPointId;
       const isSelected = point.id === selectedPointId && !isGhosted;
-      let fill = "#ffffff";
-      let stroke = "#1f6f5c";
-      let textColor = "#17372e";
+      let fill = "var(--point-default-fill)";
+      let stroke = "var(--point-default-stroke)";
+      let textColor = "var(--point-default-text)";
       if (isGhosted) {
-        fill = "#e5e7eb";
-        stroke = "#9ca3af";
-        textColor = "#9ca3af";
+        fill = "var(--point-ghost-fill)";
+        stroke = "var(--point-ghost-stroke)";
+        textColor = "var(--point-ghost-text)";
       } else if (isStart) {
-        fill = "#1f6f5c";
-        stroke = "#0f3f34";
-        textColor = "#0f3f34";
+        fill = "var(--point-start-fill)";
+        stroke = "var(--point-start-stroke)";
+        textColor = "var(--point-start-text)";
       } else if (isLast) {
-        fill = "#f59e0b";
-        stroke = "#92400e";
-        textColor = "#92400e";
+        fill = "var(--point-last-fill)";
+        stroke = "var(--point-last-stroke)";
+        textColor = "var(--point-last-text)";
       } else if (connectionMode) {
-        fill = "#bfe3d7";
-        stroke = "#1f6f5c";
+        fill = "var(--point-target-fill)";
+        stroke = "var(--point-target-stroke)";
       }
       return {
         ...point,
@@ -1505,7 +1505,7 @@
           {#if sketchViews.length > 0}
             <g class="sketch" pointer-events="none">
               {#each sketchViews as segment, index (index)}
-                <line x1={segment.x1} y1={segment.y1} x2={segment.x2} y2={segment.y2} stroke={ghost ? "#2563eb" : "#64748b"} stroke-width="1.6" stroke-dasharray="6 4" stroke-linecap="round" />
+                <line x1={segment.x1} y1={segment.y1} x2={segment.x2} y2={segment.y2} stroke={ghost ? "var(--ghost-stroke)" : "var(--sketch)"} stroke-width="1.6" stroke-dasharray="6 4" stroke-linecap="round" />
               {/each}
             </g>
           {/if}
@@ -1541,7 +1541,7 @@
             >
               <title>{point.name}: ({point.x.toFixed(2)}, {point.y.toFixed(2)}) {baseUnit}</title>
               {#if point.isSelected}
-                <circle r="11.5" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-dasharray="3 2" pointer-events="none" />
+                <circle r="11.5" fill="none" stroke="var(--ghost-stroke)" stroke-width="1.8" stroke-dasharray="3 2" pointer-events="none" />
               {/if}
               <circle r="12" fill="transparent" />
               <circle class="point-dot" r="6.5" fill={point.fill} stroke={point.stroke} stroke-width="2.4" />
@@ -1551,22 +1551,22 @@
                 font-size="13"
                 font-weight={point.isSelected ? 800 : 700}
                 fill={point.textColor}
-                style="pointer-events:none; user-select:none; paint-order:stroke; stroke:#ffffff; stroke-width:3px; stroke-linejoin:round;"
+                style="pointer-events:none; user-select:none; paint-order:stroke; stroke:var(--point-halo); stroke-width:3px; stroke-linejoin:round;"
               >{point.name}</text>
             </g>
           {/each}
           {#if ghostView}
             <g class="ghost-point active selected" transform={`translate(${ghostView.sx} ${ghostView.sy})`} pointer-events="none">
               <title>{ghostView.name}: ({ghostView.x.toFixed(2)}, {ghostView.y.toFixed(2)}) {baseUnit}</title>
-              <circle r="11.5" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-dasharray="3 2" />
-              <circle class="point-dot" r="7.6" fill="#e11d48" stroke="#9f1239" stroke-width="2.8" />
+              <circle r="11.5" fill="none" stroke="var(--ghost-stroke)" stroke-width="1.8" stroke-dasharray="3 2" />
+              <circle class="point-dot" r="7.6" fill="var(--point-active-fill)" stroke="var(--point-active-stroke)" stroke-width="2.8" />
               <text
                 x="11"
                 y="-9"
                 font-size="13"
                 font-weight="800"
-                fill="#9f1239"
-                style="user-select:none; paint-order:stroke; stroke:#ffffff; stroke-width:3px; stroke-linejoin:round;"
+                fill="var(--point-active-text)"
+                style="user-select:none; paint-order:stroke; stroke:var(--point-halo); stroke-width:3px; stroke-linejoin:round;"
               >{ghostView.name}</text>
             </g>
           {/if}

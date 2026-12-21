@@ -12,8 +12,29 @@
   let newUnit = $state<Unit>("cm");
   let modal = $state<null | { kind: "new" } | { kind: "loadErrors"; errors: string[] }>(null);
   let shortcutsOpen = $state(false);
+  let theme = $state<"light" | "dark">("light");
+
+  function applyTheme(next: "light" | "dark"): void {
+    theme = next;
+    document.documentElement.dataset.theme = next;
+    try {
+      window.localStorage.setItem("myog-patterns-editor/theme", next);
+    } catch {
+      // Ignore storage failures (private mode etc.).
+    }
+  }
+
+  function toggleTheme(): void {
+    applyTheme(theme === "light" ? "dark" : "light");
+  }
 
   onMount(() => {
+    try {
+      const stored = window.localStorage.getItem("myog-patterns-editor/theme");
+      if (stored === "dark" || stored === "light") applyTheme(stored);
+    } catch {
+      // Ignore storage failures.
+    }
     void app.init();
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
@@ -199,6 +220,12 @@
     <button class="btn" disabled={!app.canUndo} onclick={() => app.undo()} title="Undo (Ctrl/Cmd+Z)">Undo</button>
     <button class="btn" disabled={!app.canRedo} onclick={() => app.redo()} title="Redo (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)">Redo</button>
     <button class="btn" onclick={() => (shortcutsOpen = true)} title="Keyboard shortcuts (?)" aria-keyshortcuts="Shift+/">Shortcuts</button>
+    <button
+      class="btn"
+      onclick={toggleTheme}
+      title="Switch between light and dark theme"
+      aria-pressed={theme === "dark"}
+    >{theme === "light" ? "Dark theme" : "Light theme"}</button>
     <div class="spacer"></div>
     <span class="engine-pill" title={`Pyodide ${app.engineInfo.pyodideVersion}`}>myog-patterns {app.engineInfo.libraryVersion}</span>
     <span class="topbar-label" title="Autosave to browser storage">

@@ -315,7 +315,7 @@ test("piece points: start/last/active colours, cursor icons, arrow keys and glob
   const points = section(page, "Points");
   const handles = page.locator("svg.overlay g.point-handle");
   const dots = page.locator("svg.overlay g.point-handle circle.point-dot");
-  const fillOf = async (index: number) => dots.nth(index).getAttribute("fill");
+  const fillOf = async (index: number) => dots.nth(index).evaluate((element) => getComputedStyle(element).fill);
 
   // Canvas background shows a grab cursor, point handles a move cursor.
   await expect(page.locator("svg.overlay")).toHaveCSS("cursor", "grab");
@@ -324,16 +324,16 @@ test("piece points: start/last/active colours, cursor icons, arrow keys and glob
   // Start point is teal; the last connection target is amber. Connection mode
   // stays active so several targets can be clicked in a row.
   await page.locator("#start-point").selectOption({ label: "1" });
-  await expect.poll(() => fillOf(0)).toBe("#1f6f5c");
+  await expect.poll(() => fillOf(0)).toBe("rgb(31, 111, 92)");
   await page.getByLabel("Connection type").selectOption("line");
   await page.getByRole("button", { name: "Add connection", exact: true }).click();
   await points.getByRole("button", { name: "Use as target" }).nth(1).click();
-  await expect.poll(() => fillOf(1)).toBe("#f59e0b");
-  expect(await fillOf(0)).toBe("#1f6f5c");
+  await expect.poll(() => fillOf(1)).toBe("rgb(245, 158, 11)");
+  expect(await fillOf(0)).toBe("rgb(31, 111, 92)");
   await points.getByRole("button", { name: "Use as target" }).nth(2).click();
   await page.keyboard.press("Escape");
-  await expect.poll(() => fillOf(2)).toBe("#f59e0b");
-  expect(await fillOf(1)).toBe("#ffffff");
+  await expect.poll(() => fillOf(2)).toBe("rgb(245, 158, 11)");
+  expect(await fillOf(1)).toBe("rgb(255, 255, 255)");
 
   // While dragging, the red ghost follows the pointer, the original point is
   // dimmed and the cursor is the move icon.
@@ -345,13 +345,15 @@ test("piece points: start/last/active colours, cursor icons, arrow keys and glob
   await page.mouse.move(aBox.x + aBox.width / 2 + 28, aBox.y + aBox.height / 2 + 10, { steps: 3 });
   await expect(ghost).toHaveCount(1);
   await expect(ghost).toHaveClass(/active/);
-  await expect(ghost.locator("circle.point-dot")).toHaveAttribute("fill", "#e11d48");
+  await expect
+    .poll(() => ghost.locator("circle.point-dot").evaluate((element) => getComputedStyle(element).fill))
+    .toBe("rgb(225, 29, 72)");
   await expect(handles.nth(0)).toHaveClass(/ghosted/);
-  await expect.poll(() => fillOf(0)).toBe("#e5e7eb");
+  await expect.poll(() => fillOf(0)).toBe("rgb(229, 231, 235)");
   await expect(page.locator("svg.overlay")).toHaveCSS("cursor", "move");
   await page.mouse.up();
   await expect(ghost).toHaveCount(0);
-  await expect.poll(() => fillOf(0)).toBe("#1f6f5c");
+  await expect.poll(() => fillOf(0)).toBe("rgb(31, 111, 92)");
 
   // Panning shows the grabbing cursor.
   const stageBox = await page.locator(".svg-stage").boundingBox();
@@ -406,8 +408,11 @@ test("sheet and fabric canvas: zoom, grid, clamped dragging, arrow keys and nume
   let stageBox = await stage.boundingBox();
   if (!stageBox) throw new Error("Sheet stage missing");
 
-  // Grid checkbox on Sheet is independent of snap.
+  // Grid is on by default on Sheet and Fabric; snap is off by default.
   const gridCheckbox = page.locator(".toolbar-row label.check").filter({ hasText: "grid" }).locator('input[type="checkbox"]');
+  const sheetSnap = page.locator(".toolbar-row label.check").filter({ hasText: "snap" }).locator('input[type="checkbox"]');
+  await expect(gridCheckbox).toBeChecked();
+  await expect(sheetSnap).not.toBeChecked();
   await expect(page.locator(".grid-layer")).toHaveCount(1);
   await gridCheckbox.uncheck();
   await expect(page.locator(".grid-layer")).toHaveCount(0);
@@ -468,6 +473,9 @@ test("sheet and fabric canvas: zoom, grid, clamped dragging, arrow keys and nume
   stageBox = await stage.boundingBox();
   if (!stageBox) throw new Error("Fabric stage missing");
   const fabricGrid = page.locator(".toolbar-row label.check").filter({ hasText: "grid" }).locator('input[type="checkbox"]');
+  const fabricSnap = page.locator(".toolbar-row label.check").filter({ hasText: "snap" }).locator('input[type="checkbox"]');
+  await expect(fabricGrid).toBeChecked();
+  await expect(fabricSnap).not.toBeChecked();
   await expect(page.locator(".grid-layer")).toHaveCount(1);
   await fabricGrid.uncheck();
   await expect(page.locator(".grid-layer")).toHaveCount(0);
@@ -735,7 +743,7 @@ test("sheet: ghost movement and rotation, negative coordinates and all-side grow
   expect(Math.abs(sortedByTop[1].y - previewBox.y - 25 * zoom)).toBeLessThan(1.5);
 
   // Ghost drag: only the ghost outline moves before release, then one commit.
-  const ghostRect = page.locator('svg.overlay rect[stroke="#2563eb"]');
+  const ghostRect = page.locator('svg.overlay rect[stroke="var(--ghost-stroke)"]');
   const preview = page.locator(".svg-preview-layer");
   const targetBox = sortedByLeft[0];
   const xBeforeDrag = Number(await xInput.inputValue());
@@ -825,7 +833,7 @@ test("fabric roll: ghost drag and nudge, Escape cancel, clamping and rapid steps
   const startY = Number(await placementY.inputValue());
 
   const preview = page.locator(".svg-preview-layer");
-  const ghostRect = page.locator('svg.overlay rect[stroke="#2563eb"]');
+  const ghostRect = page.locator('svg.overlay rect[stroke="var(--ghost-stroke)"]');
   const pieceRect = page.locator('svg.overlay rect[style*="cursor:move"]').first();
   const initial = await pieceRect.boundingBox();
   if (!initial) throw new Error("Roll placement rectangle missing");
@@ -1116,10 +1124,11 @@ test("sheet shortcuts and Sheet instances panel fits long labels without horizon
   await page.keyboard.press("g");
   await expect(page.locator(".grid-layer")).toHaveCount(1);
   const snapCheckbox = page.locator(".toolbar-row label.check").filter({ hasText: "snap" }).locator('input[type="checkbox"]');
-  await page.keyboard.press("s");
   await expect(snapCheckbox).not.toBeChecked();
   await page.keyboard.press("s");
   await expect(snapCheckbox).toBeChecked();
+  await page.keyboard.press("s");
+  await expect(snapCheckbox).not.toBeChecked();
 
   // Long labels must not widen cards or push the remove buttons out of view.
   const panelBox = await panel.boundingBox();
@@ -1154,6 +1163,107 @@ test("sheet shortcuts and Sheet instances panel fits long labels without horizon
   await page.waitForTimeout(200);
   await page.keyboard.press("a");
   await expect(section(page, "Placements").locator(".card")).toHaveCount(1);
+});
+
+test("theme toggles between light and dark and persists across reload", async ({ page }) => {
+  await openApp(page);
+  const darkButton = page.getByRole("button", { name: "Dark theme" });
+  await expect(darkButton).toBeVisible();
+  expect(
+    await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()),
+  ).toBe("#f2efe7");
+  await darkButton.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByRole("button", { name: "Light theme" })).toBeVisible();
+  expect(
+    await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()),
+  ).toBe("#0f1613");
+  expect(
+    await page.locator("aside.panel").first().evaluate((element) => getComputedStyle(element).backgroundColor),
+  ).toBe("rgb(22, 33, 29)");
+  expect(await page.evaluate(() => localStorage.getItem("myog-patterns-editor/theme"))).toBe("dark");
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Light theme" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  expect(
+    await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()),
+  ).toBe("#f2efe7");
+});
+
+test("fabric roll: fixed 150 cm outline and piece-to-piece snapping with guides", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  await page.locator("#piece-quantity").fill("2");
+  await page.waitForTimeout(350);
+  await page.getByRole("button", { name: /^Fabric rolls/ }).click();
+  await page.waitForTimeout(250);
+  await page.getByRole("button", { name: "Auto layout" }).click();
+  const placements = section(page, "Placements");
+  await expect(placements.locator(".card")).toHaveCount(2);
+  await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
+  await page.waitForTimeout(250);
+
+  const gridCheckbox = page.locator(".toolbar-row label.check").filter({ hasText: "grid" }).locator('input[type="checkbox"]');
+  const snapCheckbox = page.locator(".toolbar-row label.check").filter({ hasText: "snap" }).locator('input[type="checkbox"]');
+  await expect(gridCheckbox).toBeChecked();
+  await expect(snapCheckbox).not.toBeChecked();
+  await expect(page.locator(".stage-help")).toContainText("roll 150.0 cm wide");
+
+  // The drawn roll outline is exactly the configured 150 cm width (plus the 2 x 15 mm SVG page margins).
+  const preview = page.locator(".svg-preview-layer.world");
+  const previewBox = await preview.boundingBox();
+  const outline = page.locator("rect.roll-outline");
+  const outlineBox = await outline.boundingBox();
+  if (!previewBox || !outlineBox) throw new Error("Roll preview or outline missing");
+  expect(Math.abs(outlineBox.width / previewBox.width - 150 / 153)).toBeLessThan(0.01);
+
+  // Place the two pieces at known coordinates without grid snapping.
+  const cards = placements.locator(".card");
+  const setPlacement = async (cardIndex: number, x: string, y: string) => {
+    const card = cards.nth(cardIndex);
+    await card.locator("button.piece-item").click();
+    const inputs = card.locator('input[type="number"]');
+    await inputs.nth(0).fill(x);
+    await inputs.nth(1).fill(y);
+  };
+  await setPlacement(0, "0", "0");
+  await setPlacement(1, "30", "10");
+  await page.waitForTimeout(450);
+  await page.getByRole("button", { name: "Fit roll" }).click();
+  await page.waitForTimeout(200);
+
+  const outlineAfterMove = await outline.boundingBox();
+  expect(Math.abs(outlineAfterMove!.width - outlineBox.width)).toBeLessThan(1);
+
+  const pieceRects = page.locator('svg.overlay rect[style*="cursor:move"]');
+  await expect(pieceRects).toHaveCount(2);
+  const boxes = await Promise.all([0, 1].map(async (index) => (await pieceRects.nth(index).boundingBox())!));
+  const byX = [...boxes].sort((a, b) => a.x - b.x);
+  const first = byX[0];
+  const second = byX[1];
+
+  // Drag the second piece to the first piece's centre (with a few pixels offset):
+  // guides appear and the position snaps exactly to the other piece's edges/centre,
+  // even though grid snapping is off.
+  const secondCenter = { x: second.x + second.width / 2, y: second.y + second.height / 2 };
+  const firstCenter = { x: first.x + first.width / 2, y: first.y + first.height / 2 };
+  await page.mouse.move(secondCenter.x, secondCenter.y);
+  await page.mouse.down();
+  await page.mouse.move(firstCenter.x + 3, firstCenter.y + 3, { steps: 6 });
+  expect(await page.locator("svg.overlay .guide-line").count()).toBeGreaterThan(0);
+  await page.mouse.up();
+  await expect
+    .poll(async () => Number(await cards.nth(1).locator('input[type="number"]').nth(0).inputValue()))
+    .toBeCloseTo(0, 4);
+  await expect
+    .poll(async () => Number(await cards.nth(1).locator('input[type="number"]').nth(1).inputValue()))
+    .toBeCloseTo(0, 4);
+  await expect(page.locator(".warning-box").first()).toContainText("overlap");
+  const outlineAfterDrag = await outline.boundingBox();
+  expect(Math.abs(outlineAfterDrag!.width - outlineBox.width)).toBeLessThan(1);
 });
 
 test("project files: save, new, load, validation errors and autosave restore", async ({ page }) => {
@@ -1297,6 +1407,7 @@ test("sheet: manual placement, overlap warning, rotation, exports and tiled prin
 
   // Tiled print pages open in a body-level portal with print CSS.
   const printDetails = await openSection(page, "Print & tiled pages");
+  await printDetails.locator("select").first().selectOption("A6");
   await printDetails.getByRole("button", { name: /Print tiled pages/ }).click();
   await expect(page.locator(".modal")).toContainText("Tiled print pages");
   await expect(page.locator(".print-page").first()).toBeVisible();
@@ -1306,6 +1417,14 @@ test("sheet: manual placement, overlap warning, rotation, exports and tiled prin
   await page.emulateMedia({ media: "print" });
   await expect(page.locator(".app-shell")).toBeHidden();
   await expect(page.locator(".print-page").first()).toBeVisible();
+  const tileCount = await page.locator(".print-page").count();
+  expect(tileCount).toBeGreaterThanOrEqual(2);
+  const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
+  const pdfText = pdf.toString("latin1");
+  const countMatch = pdfText.match(/\/Type\s*\/Pages[\s\S]{0,400}?\/Count\s+(\d+)/);
+  const pageObjects = (pdfText.match(/\/Type\s*\/Page\b/g) ?? []).length;
+  const pdfPages = Number(countMatch?.[1] ?? pageObjects);
+  expect(pdfPages).toBe(tileCount);
   await page.emulateMedia({ media: "screen" });
   await page.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
   await expect(page.locator(".modal")).toHaveCount(0);

@@ -47,7 +47,7 @@
   let tiledPages = $state<TiledPageEval[] | null>(null);
   let tiledBusy = $state(false);
 
-  let snapToGrid = $state(true);
+  let snapToGrid = $state(false);
   let showGrid = $state(true);
   let gridStep = $state(1);
   let guides = $state<{ x: number | null; y: number | null }>({ x: null, y: null });
@@ -1219,10 +1219,10 @@
           {#if guides.x !== null || guides.y !== null}
             <g pointer-events="none">
               {#if guides.x !== null}
-                <line x1={worldToScreenX(guides.x)} y1="0" x2={worldToScreenX(guides.x)} y2={stageH} stroke="#d97706" stroke-width="1" stroke-dasharray="5,4" />
+                <line class="guide-line" x1={worldToScreenX(guides.x)} y1="0" x2={worldToScreenX(guides.x)} y2={stageH} stroke="var(--guide)" stroke-width="1" stroke-dasharray="5,4" />
               {/if}
               {#if guides.y !== null}
-                <line x1="0" y1={worldToScreenY(guides.y)} x2={stageW} y2={worldToScreenY(guides.y)} stroke="#d97706" stroke-width="1" stroke-dasharray="5,4" />
+                <line class="guide-line" x1="0" y1={worldToScreenY(guides.y)} x2={stageW} y2={worldToScreenY(guides.y)} stroke="var(--guide)" stroke-width="1" stroke-dasharray="5,4" />
               {/if}
             </g>
           {/if}
@@ -1234,21 +1234,21 @@
                 y={placement.sy}
                 width={placement.sw}
                 height={placement.sh}
-                fill={selected ? "rgba(31,111,92,0.10)" : "transparent"}
-                stroke={selected ? "#1f6f5c" : "#7b8a83"}
+                fill={selected ? "var(--placement-fill)" : "transparent"}
+                stroke={selected ? "var(--placement-accent)" : "var(--muted-stroke)"}
                 stroke-width={selected ? 1.8 : 1.1}
                 stroke-dasharray={selected ? undefined : "5,4"}
                 style="cursor:move"
                 onpointerdown={(event) => startMove(event, placement.instanceId)}
               />
               {#if selected}
-                <text x={placement.sx} y={placement.sy - 8} font-size="12.5" font-weight="650" fill="#165344" pointer-events="none">{placement.label}</text>
+                <text x={placement.sx} y={placement.sy - 8} font-size="12.5" font-weight="650" fill="var(--placement-text)" pointer-events="none">{placement.label}</text>
                 <line
                   x1={placement.centerSx}
                   y1={placement.topSy}
                   x2={placement.centerSx}
                   y2={placement.topSy - 16}
-                  stroke="#1f6f5c"
+                  stroke="var(--placement-accent)"
                   stroke-width="1.8"
                   pointer-events="none"
                 />
@@ -1256,8 +1256,8 @@
                   cx={placement.centerSx}
                   cy={placement.topSy - 23}
                   r="8"
-                  fill="#ffffff"
-                  stroke="#1f6f5c"
+                  fill="var(--handle-fill)"
+                  stroke="var(--placement-accent)"
                   stroke-width="2"
                   style="cursor:grab"
                   onpointerdown={(event) => startRotate(event, placement.instanceId)}
@@ -1273,12 +1273,12 @@
                   y={ghostView.sy}
                   width={ghostView.sw}
                   height={ghostView.sh}
-                  fill="rgba(37,99,235,0.10)"
-                  stroke="#2563eb"
+                  fill="var(--ghost-fill)"
+                  stroke="var(--ghost-stroke)"
                   stroke-width="2"
                   stroke-dasharray="6,4"
                 />
-                <text x={ghostView.sx} y={ghostView.sy - 8} font-size="12.5" font-weight="700" fill="#1d4ed8">{ghostView.label}</text>
+                <text x={ghostView.sx} y={ghostView.sy - 8} font-size="12.5" font-weight="700" fill="var(--ghost-text)">{ghostView.label}</text>
               </g>
             {:else}
               <g pointer-events="none">
@@ -1288,8 +1288,8 @@
                     y={ghostView.centerSy - ghostView.sh / 2}
                     width={ghostView.sw}
                     height={ghostView.sh}
-                    fill="rgba(37,99,235,0.10)"
-                    stroke="#2563eb"
+                    fill="var(--ghost-fill)"
+                    stroke="var(--ghost-stroke)"
                     stroke-width="2"
                     stroke-dasharray="6,4"
                   />
@@ -1300,7 +1300,7 @@
                   text-anchor="middle"
                   font-size="12.5"
                   font-weight="700"
-                  fill="#1d4ed8"
+                  fill="var(--ghost-text)"
                 >{ghostView.label} · {ghostView.rotationLabel}</text>
               </g>
             {/if}
