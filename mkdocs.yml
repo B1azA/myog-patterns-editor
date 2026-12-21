@@ -73,6 +73,7 @@ nav:
   - Features:
       - Piece editor: piece-editor.md
       - Connections: connections.md
+      - Internal seams: internal-seams.md
       - Settings & details: settings-and-details.md
       - Sheet: sheet.md
       - Fabric rolls: fabric.md

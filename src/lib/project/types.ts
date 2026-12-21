@@ -40,6 +40,28 @@ export interface NotchDef {
   label: string;
 }
 
+export type InternalSeamKind = "line" | "polyline" | "spline" | "arc" | "arc3" | "parabola" | "catenary";
+
+export interface InternalSeamNodeDef {
+  id: string;
+  x: string;
+  y: string;
+}
+
+export interface InternalSeamDef {
+  id: string;
+  label: string;
+  kind: InternalSeamKind;
+  nodes: InternalSeamNodeDef[];
+  bendRadius: string;
+  tension: string;
+  sag: string;
+  arcRadius: string;
+  arcSide: "left" | "right";
+  arcLarge: boolean;
+  notches: NotchDef[];
+}
+
 export interface ConnectionDef {
   id: string;
   type: ConnectionType;
@@ -191,6 +213,7 @@ export interface PieceDef {
   points: PointDef[];
   start: StartDef;
   connections: ConnectionDef[];
+  internalSeams: InternalSeamDef[];
   holes: HoleDef[];
   operations: OperationDef[];
   annotations: AnnotationDef[];
@@ -210,6 +233,8 @@ export interface SheetSettings {
   showLengthTable: boolean;
   showDarts: boolean;
   showFoldLines: boolean;
+  showInternalSeams: boolean;
+  internalSeamColor: string;
   dartColor: string;
   calibrationSquare: boolean;
   stitchColor: string;
@@ -265,8 +290,10 @@ export interface SeamCheck {
   id: string;
   aPieceId: string;
   aEdge: number;
+  aSeamId: string | null;
   bPieceId: string;
   bEdge: number;
+  bSeamId: string | null;
   tolerance: string;
   fraction: string;
 }
@@ -328,12 +355,20 @@ export interface PiecePreviewInfo {
   edges: EdgeEval[];
 }
 
+export interface InternalSeamEval {
+  index: number;
+  label: string | null;
+  kind: string;
+  lengthMm: number;
+}
+
 export interface PieceEval {
   ok: boolean;
   errors: EvalError[];
   warnings: string[];
   preview: PiecePreviewInfo | null;
   evaluatedPoints?: WorldPoint[];
+  internalSeams?: InternalSeamEval[];
   boundsMm?: [number, number, number, number];
   outlineBoundsMm?: [number, number, number, number];
   areaMm2?: number;

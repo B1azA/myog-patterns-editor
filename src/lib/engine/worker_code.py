@@ -258,6 +258,10 @@ def _map_spec_path(path: str | None, piece: dict) -> str | None:
         "params.radius": "arcRadius",
         "params.side": "arcSide",
         "params.large_arc": "arcLarge",
+        "internal_seams": "internalSeams",
+        "bend_radius": "bendRadius",
+        "tension": "tension",
+        "arcRadius": "arcRadius",
     }
     text = path
     for old, new in field_names.items():
@@ -527,6 +531,78 @@ def _build_piece_spec(
             }
         )
 
+    # Internal seams (sewing/attachment guides drawn inside the piece)
+    internal_seams_spec = []
+    _seam_kinds = {"line", "polyline", "spline", "arc", "arc3", "parabola", "catenary"}
+    _seam_required = {"line": 2, "arc": 2, "parabola": 2, "catenary": 2, "arc3": 3}
+    for seam_index, seam_def in enumerate(piece.get("internalSeams", [])):
+        spath = _sub(prefix, f"internalSeams[{seam_index}]")
+        seam_kind = seam_def.get("kind", "spline")
+        if seam_kind not in _seam_kinds:
+            raise EditorError(f"Unknown internal seam kind {seam_kind!r}", path=_sub(spath, "kind"), code="validation")
+        raw_nodes = seam_def.get("nodes", [])
+        if not isinstance(raw_nodes, list):
+            raise EditorError("Internal seam nodes must be a list", path=_sub(spath, "nodes"), code="validation")
+        if seam_kind in _seam_required and len(raw_nodes) != _seam_required[seam_kind]:
+            raise EditorError(
+                f"{seam_kind} seam needs exactly {_seam_required[seam_kind]} nodes",
+                path=_sub(spath, "nodes"),
+                code="validation",
+            )
+        if len(raw_nodes) < 2:
+            raise EditorError("Internal seam needs at least two nodes", path=_sub(spath, "nodes"), code="validation")
+        seam_nodes_spec = []
+        for node_index, node in enumerate(raw_nodes):
+            npath = _sub(spath, f"nodes[{node_index}]")
+            nx = _num_expr(node.get("x", ""), scope, _sub(npath, "x"), length=True, name="x")
+            ny = _num_expr(node.get("y", ""), scope, _sub(npath, "y"), length=True, name="y")
+            seam_nodes_spec.append([nx, ny])
+        seam_params = {}
+        if seam_kind == "polyline":
+            bend = _num_expr(
+                seam_def.get("bendRadius", "0"), scope, _sub(spath, "bendRadius"), length=True, default="0"
+            )
+            if bend < 0.0:
+                raise EditorError("Bend radius must not be negative", path=_sub(spath, "bendRadius"), code="validation")
+            seam_params["bend_radius"] = bend
+        elif seam_kind == "spline":
+            tension = _num_expr(seam_def.get("tension", "0.5"), scope, _sub(spath, "tension"), default="0.5")
+            if not 0.0 <= tension <= 1.0:
+                raise EditorError("Tension must be between 0 and 1", path=_sub(spath, "tension"), code="validation")
+            seam_params["tension"] = tension
+        elif seam_kind in ("parabola", "catenary"):
+            seam_params["sag"] = _num_expr(
+                seam_def.get("sag", ""), scope, _sub(spath, "sag"), length=True, name="sag"
+            )
+        elif seam_kind == "arc":
+            radius = _optional_num_expr(seam_def.get("arcRadius", ""), scope, _sub(spath, "arcRadius"), length=True)
+            if radius is not None and radius <= 0.0:
+                raise EditorError("Arc radius must be positive", path=_sub(spath, "arcRadius"), code="validation")
+            side = seam_def.get("arcSide") or "left"
+            if side not in ("left", "right"):
+                raise EditorError("Arc side must be left or right", path=_sub(spath, "arcSide"), code="validation")
+            seam_params = {"radius": radius, "side": side, "large_arc": bool(seam_def.get("arcLarge", False))}
+        seam_notches = []
+        for notch_index, notch in enumerate(seam_def.get("notches", [])):
+            npath = _sub(spath, f"notches[{notch_index}]")
+            mode = notch.get("mode", "at")
+            value = _num_expr(
+                notch.get("value", ""), scope, _sub(npath, "value"), length=(mode == "distance"), name="value"
+            )
+            if mode == "at":
+                seam_notches.append({"at": value, "distance": None, "label": _label(notch.get("label", ""))})
+            else:
+                seam_notches.append({"at": None, "distance": value, "label": _label(notch.get("label", ""))})
+        internal_seams_spec.append(
+            {
+                "kind": seam_kind,
+                "label": _label(seam_def.get("label", "")),
+                "nodes": seam_nodes_spec,
+                "params": seam_params,
+                "notches": seam_notches,
+            }
+        )
+
     # Holes
     holes_spec = []
     for index, hole in enumerate(piece.get("holes", [])):
@@ -735,6 +811,7 @@ def _build_piece_spec(
         "points": points_spec,
         "start": start_spec,
         "connections": connections_spec,
+        "internal_seams": internal_seams_spec,
         "holes": holes_spec,
         "operations": operations_spec,
         "annotations": annotations_spec,
@@ -909,6 +986,18 @@ def _points_in_base(project: dict, raw_points: list[dict]) -> list[dict]:
     ]
 
 
+def _internal_seams_json(result) -> list[dict]:
+    return [
+        {
+            "index": seam.index,
+            "label": seam.label,
+            "kind": seam.kind,
+            "lengthMm": float(seam.length),
+        }
+        for seam in getattr(result, "internal_seams", [])
+    ]
+
+
 def _evaluate_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id: dict) -> dict:
     mp.set_units(project["unit"])
     errors = []
@@ -923,6 +1012,7 @@ def _evaluate_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id
             "preview": None,
             "evaluatedPoints": _points_in_base(project, raw_points),
             "edges": [],
+            "internalSeams": [],
         }
     edges = _edges_json(result)
     try:
@@ -954,6 +1044,7 @@ def _evaluate_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id
         "quantity": int(result.quantity),
         "grainline": result.grainline,
         "edges": edges,
+        "internalSeams": _internal_seams_json(result),
         "metadata": {
             "label": result.label,
             "qty": result.qty,
@@ -963,21 +1054,39 @@ def _evaluate_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id
     }
 
 
-def _evaluate_seam(seam: dict, global_scope: dict, built: dict) -> dict:
+def _seam_part_for(piece_result, piece_def, edge_key: str, seam_key: str, seam: dict, side: str):
+    seam_id = seam.get(seam_key)
+    if seam_id:
+        if not isinstance(seam_id, str):
+            raise EditorError("Internal seam reference is invalid", path=f"seam.{seam_key}", code="validation")
+        definitions = (piece_def or {}).get("internalSeams", [])
+        index = next((i for i, item in enumerate(definitions) if item.get("id") == seam_id), None)
+        if index is None:
+            raise EditorError("Internal seam no longer exists", path=f"seam.{seam_key}", code="reference")
+        if index >= len(getattr(piece_result, "internal_seams", [])):
+            raise EditorError("Internal seam was not built", path=f"seam.{seam_key}", code="validation")
+        return piece_result.internal_seam_part(index)
+    edge = _int_field(seam.get(edge_key), f"seam.{edge_key}")
+    return piece_result.seam_part(edge)
+
+
+def _evaluate_seam(seam: dict, global_scope: dict, built: dict, pieces_by_id: dict) -> dict:
     try:
-        piece_a = built.get(seam.get("aPieceId"))
-        piece_b = built.get(seam.get("bPieceId"))
+        a_piece_id = seam.get("aPieceId")
+        b_piece_id = seam.get("bPieceId")
+        piece_a = built.get(a_piece_id)
+        piece_b = built.get(b_piece_id)
         if piece_a is None or piece_b is None:
             raise EditorError("Both pieces must build before seams can be matched", path="seam")
         tolerance_base = _num_expr(seam.get("tolerance", "0"), global_scope, "seam.tolerance", default="0")
         fraction = _num_expr(seam.get("fraction", "0.5"), global_scope, "seam.fraction", default="0.5")
         if not 0.0 < fraction < 1.0:
             raise EditorError("Notch fraction must be strictly between 0 and 1", path="seam.fraction", code="validation")
-        a_edge = _int_field(seam.get("aEdge"), "seam.aEdge")
-        b_edge = _int_field(seam.get("bEdge"), "seam.bEdge")
+        part_a = _seam_part_for(piece_a, pieces_by_id.get(a_piece_id), "aEdge", "aSeamId", seam, "a")
+        part_b = _seam_part_for(piece_b, pieces_by_id.get(b_piece_id), "bEdge", "bSeamId", seam, "b")
         match = mp.match_seams(
-            piece_a.seam_part(a_edge),
-            piece_b.seam_part(b_edge),
+            part_a,
+            part_b,
             tolerance=tolerance_base,
             warn=False,
         )
@@ -1021,7 +1130,7 @@ def evaluate_project(payload: dict) -> dict:
                 pass
     seams = {}
     for seam in project.get("seams", []):
-        seams[seam["id"]] = _evaluate_seam(seam, global_scope, built)
+        seams[seam["id"]] = _evaluate_seam(seam, global_scope, built, pieces_by_id)
     mp.set_units(project["unit"])
     return {"globalError": None, "pieces": evaluations, "seams": seams}
 
@@ -1062,6 +1171,8 @@ def _build_sheet(project: dict):
         show_length_table=bool(cfg["showLengthTable"]),
         show_darts=bool(cfg["showDarts"]),
         show_fold_lines=bool(cfg.get("showFoldLines", True)),
+        show_internal_seams=bool(cfg.get("showInternalSeams", True)),
+        internal_seam_color=cfg.get("internalSeamColor", "#0f766e"),
         dart_color=cfg["dartColor"],
         calibration_square=bool(cfg["calibrationSquare"]),
         stitch_color=cfg["stitchColor"],

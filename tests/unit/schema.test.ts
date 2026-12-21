@@ -79,7 +79,7 @@ function validProject(): Project {
   });
   project.sheet.instances.push({ id: "s1", pieceId: piece.id, x: 1, y: 1, rotation: 0, mirror: false });
   project.rolls[0].placements.push({ id: "rp1", pieceId: piece.id, x: 0, y: 0, rotation: 0, mirror: false });
-  project.seams.push({ id: "se1", aPieceId: piece.id, aEdge: 0, bPieceId: piece.id, bEdge: 1, tolerance: "0", fraction: "0.5" });
+  project.seams.push({ id: "se1", aPieceId: piece.id, aEdge: 0, aSeamId: null, bPieceId: piece.id, bEdge: 1, bSeamId: null, tolerance: "0", fraction: "0.5" });
   return project;
 }
 
@@ -101,12 +101,22 @@ describe("project schema and validation", () => {
   it("defaults hem folds and sheet fold visibility for legacy projects", () => {
     const raw = JSON.parse(JSON.stringify(validProject()));
     delete raw.pieces[0].connections[0].folds;
+    delete raw.pieces[0].internalSeams;
     delete raw.sheet.settings.showFoldLines;
+    delete raw.sheet.settings.showInternalSeams;
+    delete raw.sheets;
+    delete raw.seams[0].aSeamId;
+    delete raw.seams[0].bSeamId;
     const result = validateProject(raw);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.project.pieces[0].connections[0].folds).toEqual([]);
+    expect(result.project.pieces[0].internalSeams).toEqual([]);
     expect(result.project.sheet.settings.showFoldLines).toBe(true);
+    expect(result.project.sheet.settings.showInternalSeams).toBe(true);
+    expect(result.project.sheet.settings.internalSeamColor).toBe("#0f766e");
+    expect(result.project.seams[0].aSeamId).toBeNull();
+    expect(result.project.seams[0].bSeamId).toBeNull();
   });
 
   it("preserves hem fold expressions through JSON round-trip", () => {

@@ -1456,6 +1456,7 @@
             <label class="check small"><input type="checkbox" checked={sheet.settings.showNotches} onchange={(event) => patchSheetSettings({ showNotches: event.currentTarget.checked }, "showNotches", true)} /> notches</label>
             <label class="check small"><input type="checkbox" checked={sheet.settings.showDarts} onchange={(event) => patchSheetSettings({ showDarts: event.currentTarget.checked }, "showDarts", true)} /> darts</label>
             <label class="check small"><input type="checkbox" checked={sheet.settings.showFoldLines} onchange={(event) => patchSheetSettings({ showFoldLines: event.currentTarget.checked }, "showFoldLines", true)} /> hem folds</label>
+            <label class="check small"><input type="checkbox" checked={sheet.settings.showInternalSeams} onchange={(event) => patchSheetSettings({ showInternalSeams: event.currentTarget.checked }, "showInternalSeams", true)} /> internal seams</label>
             <label class="check small"><input type="checkbox" checked={sheet.settings.showPoints} onchange={(event) => patchSheetSettings({ showPoints: event.currentTarget.checked }, "showPoints", true)} /> point markers</label>
             <label class="check small"><input type="checkbox" checked={sheet.settings.calibrationSquare} onchange={(event) => patchSheetSettings({ calibrationSquare: event.currentTarget.checked }, "calibrationSquare", true)} /> calibration square</label>
           </div>
@@ -1483,6 +1484,10 @@
             <div class="field">
               <label>Dart color</label>
               <input type="color" value={sheet.settings.dartColor} oninput={(event) => patchSheetSettings({ dartColor: event.currentTarget.value }, "dartColor", true)} />
+            </div>
+            <div class="field">
+              <label>Internal seam color</label>
+              <input type="color" value={sheet.settings.internalSeamColor} oninput={(event) => patchSheetSettings({ internalSeamColor: event.currentTarget.value }, "internalSeamColor", true)} />
             </div>
           </div>
           <div class="field mt">

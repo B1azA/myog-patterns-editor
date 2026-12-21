@@ -6,6 +6,8 @@ import type {
   ConnectionDef,
   ConnectionType,
   HoleDef,
+  InternalSeamDef,
+  InternalSeamNodeDef,
   NotchDef,
   OperationDef,
   OperationType,
@@ -160,6 +162,28 @@ export function createAnnotation(unit: Unit): AnnotationDef {
   };
 }
 
+export function createInternalSeamNode(x = "0", y = "0"): InternalSeamNodeDef {
+  return { id: newId("sn"), x, y };
+}
+
+export function createInternalSeam(
+  nodes: { x: string; y: string }[] = [],
+): InternalSeamDef {
+  return {
+    id: newId("seamline"),
+    label: "",
+    kind: "spline",
+    nodes: nodes.map((node) => createInternalSeamNode(node.x, node.y)),
+    bendRadius: "0",
+    tension: "0.5",
+    sag: "1",
+    arcRadius: "",
+    arcSide: "left",
+    arcLarge: false,
+    notches: [],
+  };
+}
+
 export function createSeamCheck(project: Project, preferredPieceId?: string): SeamCheck {
   const pieces = project.pieces;
   const a = pieces.find((piece) => piece.id === preferredPieceId) ?? pieces[0];
@@ -168,8 +192,10 @@ export function createSeamCheck(project: Project, preferredPieceId?: string): Se
     id: newId("seam"),
     aPieceId: a?.id ?? "",
     aEdge: 0,
+    aSeamId: null,
     bPieceId: b?.id ?? "",
     bEdge: 0,
+    bSeamId: null,
     tolerance: "0",
     fraction: "0.5",
   };
@@ -192,6 +218,11 @@ export function duplicatePieceDefinition(piece: PieceDef, project: Project): Pie
       conn.toPointIds = conn.toPointIds.map((id) => pointMap.get(id) ?? id);
     }
     for (const notch of conn.notches) notch.id = newId("notch");
+  }
+  for (const seam of copy.internalSeams ?? []) {
+    seam.id = newId("seamline");
+    for (const node of seam.nodes) node.id = newId("sn");
+    for (const notch of seam.notches) notch.id = newId("notch");
   }
   for (const hole of copy.holes) {
     hole.id = newId("hole");

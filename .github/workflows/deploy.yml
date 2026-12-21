@@ -16,8 +16,8 @@ concurrency:
 
 env:
   LIBRARY_REPOSITORY: B1azA/myog-patterns
-  # Full commit SHA of library v0.0.10 (works without relying on pushed tags).
-  LIBRARY_REF: 1cfa562cb44eb6eeec7ed30639a2aea21f434b4c
+  # Full commit SHA of library v0.0.11 (works without relying on pushed tags).
+  LIBRARY_REF: 9471df51e5a7ecbc8c8ea1f4432bb1bad53e6f02
   LIBRARY_DIR: ${{ github.workspace }}/library
   BASE_PATH: /myog-patterns-editor/
 

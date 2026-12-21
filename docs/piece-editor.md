@@ -14,7 +14,7 @@ settings, metadata and optional holes, operations and annotations.
   invalid-state schematic.
 - **Inspector (right panel)** – rows for Settings & metadata, Local variables,
   Points, Start point, Connections, Holes, Post-build operations, Free
-  annotations and Seam matching.
+  annotations, Internal seams and Seam matching.
 
 ![The Piece editor overview](assets/overview.jpg){ .doc-shot }
 <p class="doc-caption">Piece editor with a finished piece: start point green, last target amber, stitch red dashed, cut black solid, hem fold dotted blue and metadata inside the preview.</p>

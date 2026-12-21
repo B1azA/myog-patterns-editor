@@ -61,6 +61,19 @@ export const HINTS: Record<string, string> = {
   hemSingleFold: "Set a single folded hem on this edge (1 cm by default). The fold line coincides with the stitch/hem edge.",
   hemDoubleFold: "Set a double-fold hem on this edge (2 × 1 cm by default). Cut allowance becomes the sum of the folds and an internal fold line is drawn between them.",
   hemAddFold: "Add another fold layer to this hem.",
+
+  // Internal seams
+  internalSeamDraw: "Draw a sewing or attachment guide curve inside the piece. Click the canvas to place points, Enter or double-click finishes, Esc cancels. Internal seams do not cut or offset the outline.",
+  internalSeamsHint: "Internal seam lines mark where another piece, strap or zipper is sewn onto this piece. They appear on the pattern, are exported, and can be compared in Seam matching.",
+  internalSeamLabel: "Optional name for this internal seam, e.g. “Strap line”. Used in the seam matching picker and printed on the pattern.",
+  internalSeamKind: "Geometry of the internal seam curve. Line, arc, parabola and catenary use two nodes; arc through 3 points uses three; polyline and spline accept any number of nodes.",
+  internalSeamNodes: "Nodes of the internal seam in project units. Edit x/y expressions, add or remove points, or reorder them. Coordinates support variables and expressions.",
+  internalSeamBend: "Rounds internal bends of a polyline seam with this radius. 0 keeps sharp corners.",
+  internalSeamTension: "Spline tightness between 0 (loose/round) and 1 (tight); 0.5 is the natural Catmull-Rom spline.",
+  internalSeamSag: "Curvature depth of the parabola or catenary seam at the midpoint. Positive bulges to the left of the node direction, negative to the right.",
+  internalSeamRadius: "Arc radius in project units. Leave empty for half the chord (semicircle); an explicit radius must be at least half the chord.",
+  internalSeamArcSide: "Which side of the straight line from the first to second node the arc bulges to.",
+  internalSeamLargeArc: "Use the major arc (> 180°) when the radius is larger than half the chord.",
   notchMode: "Interpret the notch position as a fraction of the edge stitch length or as a distance from the edge start.",
   notchValueAt: "Position along the edge as a fraction of its stitch length (0 = start, 1 = end).",
   notchValueDistance: "Position along the edge as a distance from the edge start in project units.",
@@ -117,6 +130,7 @@ export const HINTS: Record<string, string> = {
   "B edge": "Edge of the second piece to compare.",
   "Tolerance": "Allowed stitch-length difference for the seam to be reported as matched.",
   "Notch fraction": "Fraction along both edges (0–1) where matching notches are suggested/added.",
+  "Seam target": "Choose an outline edge or an internal seam line to compare. The full stitch length of the chosen target is used.",
 
   // Sheet
   sheetTitle: "Title printed in the sheet footer and used for sheet identification.",
@@ -143,6 +157,8 @@ export const HINTS: Record<string, string> = {
   "darts": "Shows dart marks and dart labels on the sheet preview and exports.",
   "calibration square": "Prints a 50 mm calibration square and print-scale check in the sheet footer.",
   "hem folds": "Shows internal fold lines for folded hems on the sheet preview and exports.",
+  "internal seams": "Shows internal seam guide lines (sewing/attachment marks drawn inside a piece) on the sheet preview and exports.",
+  "Internal seam color": "Color of internal seam guide lines, their labels and notch marks in the sheet SVG and exports.",
   "horizontal": "Mirrors the piece horizontally about its bounding-box center.",
 
   // Fabric
@@ -449,6 +465,16 @@ export const ANCHOR_OPTIONS: HintOption[] = [
 export const ARC_SIDE_OPTIONS: HintOption[] = [
   { value: "left", label: "Left of travel", hint: "The arc bulges to the left of the straight line from start to end." },
   { value: "right", label: "Right of travel", hint: "The arc bulges to the right of the straight line from start to end." },
+];
+
+export const INTERNAL_SEAM_TYPE_OPTIONS: HintOption[] = [
+  { value: "line", label: "Line", hint: "Straight internal seam line between two nodes." },
+  { value: "polyline", label: "Polyline", hint: "Multi-node chain of straight segments; Bend radius can round internal corners." },
+  { value: "spline", label: "Spline", hint: "Smooth curve passing through all nodes, controlled by Tension." },
+  { value: "arc", label: "Arc (2 nodes, radius)", hint: "Circular arc between two nodes. Leave Radius empty for a semicircle." },
+  { value: "arc3", label: "Arc through 3 nodes", hint: "Circular arc through exactly three nodes." },
+  { value: "parabola", label: "Parabola", hint: "Parabolic bulge between two nodes, controlled by Sag." },
+  { value: "catenary", label: "Catenary", hint: "Hanging-chain curve between two nodes, controlled by Sag." },
 ];
 
 export const NOTCH_MODE_OPTIONS: HintOption[] = [

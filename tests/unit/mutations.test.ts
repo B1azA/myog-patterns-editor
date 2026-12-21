@@ -124,8 +124,10 @@ describe("project mutations", () => {
       id: "se2",
       aPieceId: second.id,
       aEdge: 0,
+      aSeamId: null,
       bPieceId: second.id,
       bEdge: 0,
+      bSeamId: null,
       tolerance: "0",
       fraction: "0.5",
     });

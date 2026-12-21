@@ -37,13 +37,16 @@ What to explore:
 
 ## Feature playground
 
-A project with two pieces showing more advanced features:
+A project with three pieces and a seam check showing more advanced features:
 
 1. **Curved tarp panel** – `catenary` top edge, `line` right edge with corner
    radius, multi-point `spline` through three waypoints, `parabola` closing
-   edge, a `spline` dart operation and a free annotation.
+   edge, a `spline` dart operation, a free annotation and an internal **Strap
+   line** (10 cm).
 2. **Patch pocket** – a `fold edge` (cut on fold) on top, rounded bottom corners,
    a polygon window hole with its own allowance, a dart operation and a notch.
+3. **Strap 3 × 10 cm** – a small strap piece whose 10 cm long edge is matched to
+   the curved panel's internal **Strap line** in **Seam matching**.
 
 [Open live example]({{APP_URL}}?example=feature-playground){ .md-button .md-button--primary }
 [Download feature-playground.myogproj]({{APP_URL}}examples/feature-playground.myogproj){ .md-button }
@@ -63,13 +66,16 @@ What to explore:
   `0.5`), the fold edge checkbox and the **Post-build operations** dart.
 - Open **Free annotations**, change text/size/rotation and watch it move with
   the piece through operations.
+- Open **Internal seams** on the curved panel to edit the `Strap line` nodes or
+  type, then open **Seam matching** to see the internal seam compared with the
+  strap's long edge (matched at 10 cm).
 
 ## Example slugs
 
 | Slug | Project |
 | --- | --- |
 | `stuff-sack` | Beginner stuff sack |
-| `feature-playground` | Curved tarp panel + patch pocket |
+| `feature-playground` | Curved tarp panel, patch pocket, strap + internal seam check |
 
 The URL form is `{{APP_URL}}?example=<slug>`. Downloads live at
 `{{APP_URL}}examples/<slug>.myogproj`.

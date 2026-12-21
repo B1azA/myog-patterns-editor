@@ -181,7 +181,33 @@
         "material": "Silnylon",
         "note": "Catenary top, spline bottom, parabola side",
         "grainline": "vertical"
-      }
+      },
+      "internalSeams": [
+        {
+          "id": "seamline_strap",
+          "label": "Strap line",
+          "kind": "line",
+          "nodes": [
+            {
+              "id": "sn_strap_1",
+              "x": "18",
+              "y": "12"
+            },
+            {
+              "id": "sn_strap_2",
+              "x": "18",
+              "y": "22"
+            }
+          ],
+          "bendRadius": "0",
+          "tension": "0.5",
+          "sag": "1",
+          "arcRadius": "",
+          "arcSide": "left",
+          "arcLarge": false,
+          "notches": []
+        }
+      ]
     },
     {
       "id": "piece_pocket",
@@ -370,7 +396,163 @@
         "material": "Cordura",
         "note": "Fold edge and window hole",
         "grainline": "vertical"
-      }
+      },
+      "internalSeams": []
+    },
+    {
+      "id": "piece_strap",
+      "name": "strap",
+      "label": "Strap 3 \u00d7 10 cm",
+      "localVariables": [],
+      "points": [
+        {
+          "id": "pt_s1",
+          "name": "1",
+          "x": "0",
+          "y": "0"
+        },
+        {
+          "id": "pt_s2",
+          "name": "2",
+          "x": "3",
+          "y": "0"
+        },
+        {
+          "id": "pt_s3",
+          "name": "3",
+          "x": "3",
+          "y": "10"
+        },
+        {
+          "id": "pt_s4",
+          "name": "4",
+          "x": "0",
+          "y": "10"
+        }
+      ],
+      "start": {
+        "pointId": "pt_s1",
+        "cornerRadius": "",
+        "cornerAllowance": ""
+      },
+      "connections": [
+        {
+          "id": "conn_s1",
+          "type": "line",
+          "toPointId": "pt_s2",
+          "toPointIds": [],
+          "allowance": "0",
+          "cornerRadius": "",
+          "cornerAllowance": "",
+          "sag": "",
+          "split": "",
+          "bendRadius": "",
+          "tension": "",
+          "arcRadius": "",
+          "arcSide": "left",
+          "arcLarge": false,
+          "notches": [],
+          "fold": false,
+          "folds": [],
+          "label": "short edge"
+        },
+        {
+          "id": "conn_s2",
+          "type": "line",
+          "toPointId": "pt_s3",
+          "toPointIds": [],
+          "allowance": "0",
+          "cornerRadius": "",
+          "cornerAllowance": "",
+          "sag": "",
+          "split": "",
+          "bendRadius": "",
+          "tension": "",
+          "arcRadius": "",
+          "arcSide": "left",
+          "arcLarge": false,
+          "notches": [
+            {
+              "id": "notch_s",
+              "mode": "at",
+              "value": "0.5",
+              "label": "center"
+            }
+          ],
+          "fold": false,
+          "folds": [],
+          "label": "long edge"
+        },
+        {
+          "id": "conn_s3",
+          "type": "line",
+          "toPointId": "pt_s4",
+          "toPointIds": [],
+          "allowance": "0",
+          "cornerRadius": "",
+          "cornerAllowance": "",
+          "sag": "",
+          "split": "",
+          "bendRadius": "",
+          "tension": "",
+          "arcRadius": "",
+          "arcSide": "left",
+          "arcLarge": false,
+          "notches": [],
+          "fold": false,
+          "folds": [],
+          "label": "short edge"
+        },
+        {
+          "id": "conn_s4",
+          "type": "close",
+          "toPointId": null,
+          "toPointIds": [],
+          "allowance": "0",
+          "cornerRadius": "",
+          "cornerAllowance": "",
+          "sag": "",
+          "split": "",
+          "bendRadius": "",
+          "tension": "",
+          "arcRadius": "",
+          "arcSide": "left",
+          "arcLarge": false,
+          "notches": [],
+          "fold": false,
+          "folds": [],
+          "label": "long edge"
+        }
+      ],
+      "holes": [],
+      "operations": [],
+      "annotations": [
+        {
+          "id": "ann_strap",
+          "text": "Strap 3 \u00d7 10 cm",
+          "x": "0.3",
+          "y": "5",
+          "size": "0.9",
+          "rotation": "0",
+          "anchor": "start",
+          "color": "#1f6f5c"
+        }
+      ],
+      "settings": {
+        "joinStyle": "miter",
+        "miterLimit": "4",
+        "tolerance": "0.02",
+        "offsetSide": "left"
+      },
+      "metadata": {
+        "qty": "Cut 1x",
+        "quantity": 1,
+        "onFold": false,
+        "material": "Webbing",
+        "note": "Matches the strap line on the curved panel",
+        "grainline": "vertical"
+      },
+      "internalSeams": []
     }
   ],
   "sheet": {
@@ -415,6 +597,14 @@
         "y": 10,
         "rotation": 0,
         "mirror": false
+      },
+      {
+        "id": "inst_s",
+        "pieceId": "piece_strap",
+        "x": 55,
+        "y": 28,
+        "rotation": 0,
+        "mirror": false
       }
     ]
   },
@@ -430,5 +620,17 @@
       "placements": []
     }
   ],
-  "seams": []
+  "seams": [
+    {
+      "id": "seam_strap",
+      "aPieceId": "piece_curved",
+      "aEdge": 0,
+      "aSeamId": "seamline_strap",
+      "bPieceId": "piece_strap",
+      "bEdge": 1,
+      "bSeamId": null,
+      "tolerance": "0.1",
+      "fraction": "0.5"
+    }
+  ]
 }

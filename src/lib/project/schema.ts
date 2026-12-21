@@ -45,6 +45,32 @@ const notchSchema = z
   })
   .strict();
 
+const internalSeamKindSchema = z.enum(["line", "polyline", "spline", "arc", "arc3", "parabola", "catenary"]);
+
+const internalSeamNodeSchema = z
+  .object({
+    id: z.string().min(1),
+    x: z.string(),
+    y: z.string(),
+  })
+  .strict();
+
+const internalSeamSchema = z
+  .object({
+    id: z.string().min(1),
+    label: z.string().default(""),
+    kind: internalSeamKindSchema.default("spline"),
+    nodes: z.array(internalSeamNodeSchema).min(2).default([]),
+    bendRadius: z.string().default("0"),
+    tension: z.string().default("0.5"),
+    sag: z.string().default("1"),
+    arcRadius: z.string().default(""),
+    arcSide: z.enum(["left", "right"]).default("left"),
+    arcLarge: z.boolean().default(false),
+    notches: z.array(notchSchema).default([]),
+  })
+  .strict();
+
 const connectionSchema = z
   .object({
     id: z.string().min(1),
@@ -200,6 +226,7 @@ const pieceSchema = z
       })
       .strict(),
     connections: z.array(connectionSchema),
+    internalSeams: z.array(internalSeamSchema).default([]),
     holes: z.array(holeSchema),
     operations: z.array(operationSchema),
     annotations: z.array(annotationSchema),
@@ -237,6 +264,8 @@ const sheetSettingsSchema = z
     showLengthTable: z.boolean(),
     showDarts: z.boolean(),
     showFoldLines: z.boolean().default(true),
+    showInternalSeams: z.boolean().default(true),
+    internalSeamColor: colorString.default("#0f766e"),
     dartColor: colorString,
     calibrationSquare: z.boolean(),
     stitchColor: colorString,
@@ -303,8 +332,10 @@ const seamSchema = z
     id: z.string().min(1),
     aPieceId: z.string().min(1),
     aEdge: z.number().int().min(0),
+    aSeamId: z.string().nullable().default(null),
     bPieceId: z.string().min(1),
     bEdge: z.number().int().min(0),
+    bSeamId: z.string().nullable().default(null),
     tolerance: z.string(),
     fraction: z.string(),
   })
@@ -471,6 +502,8 @@ export function defaultSheetSettings(unit: Unit): SheetSettings {
     showLengthTable: false,
     showDarts: true,
     showFoldLines: true,
+    showInternalSeams: true,
+    internalSeamColor: "#0f766e",
     dartColor: "#6a1b9a",
     calibrationSquare: true,
     stitchColor: "#d32f2f",
@@ -503,6 +536,7 @@ export function createPiece(unit: Unit, name?: string): Project["pieces"][number
     points: [],
     start: { pointId: null, cornerRadius: "", cornerAllowance: "" },
     connections: [],
+    internalSeams: [],
     holes: [],
     operations: [],
     annotations: [],

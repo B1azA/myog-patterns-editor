@@ -9,6 +9,7 @@
   } from "../connections";
   import { hasOpenModal, isEditableTarget } from "../shortcuts";
   import ConnectionEditor from "./ConnectionEditor.svelte";
+  import InternalSeamEditor from "./InternalSeamEditor.svelte";
   import HintSelect from "./HintSelect.svelte";
   import {
     ANCHOR_OPTIONS,
@@ -29,6 +30,7 @@
     ConnectionDef,
     ConnectionType,
     HoleDef,
+    InternalSeamDef,
     OperationDef,
     OperationType,
     PieceDef,
@@ -58,6 +60,8 @@
   let selectedPointId = $state<string | null>(null);
   let connectionType = $state<ConnectionType>("line");
   let connectionMode = $state(false);
+  let seamDrawMode = $state(false);
+  let seamDraftNodes = $state<{ x: number; y: number }[]>([]);
   let connectionDialogId = $state<string | null>(null);
   let selectedConnectionId = $state<string | null>(null);
   let activeMultiConnectionId = $state<string | null>(null);
@@ -238,6 +242,16 @@
       return [{ index, connectionId: connection.id, points }];
     });
   });
+
+  const seamDraftViews = $derived(
+    seamDraftNodes.map((node) => ({
+      sx: stageW / 2 + (node.x - view.centerX) * scale,
+      sy: stageH / 2 + (node.y - view.centerY) * scale,
+    })),
+  );
+  const seamDraftPoints = $derived(
+    seamDraftViews.map((point) => `${point.sx.toFixed(2)},${point.sy.toFixed(2)}`).join(" "),
+  );
 
   const dialogIndex = $derived(
     piece && connectionDialogId
@@ -814,7 +828,64 @@
     if (addPointMode) {
       connectionMode = false;
       activeMultiConnectionId = null;
+      seamDrawMode = false;
+      seamDraftNodes = [];
     }
+  }
+
+  // -------------------------------------------------------- internal seams --
+
+  function cancelSeamDraw(): void {
+    seamDrawMode = false;
+    seamDraftNodes = [];
+  }
+
+  function finishSeamDraft(): void {
+    if (seamDraftNodes.length < 2) {
+      app.notify("An internal seam needs at least two points.", "error");
+      return;
+    }
+    const points = seamDraftNodes.map((node) => ({ x: cleanNumber(node.x), y: cleanNumber(node.y) }));
+    editPiece((draft) => {
+      if (!draft.internalSeams) draft.internalSeams = [];
+      draft.internalSeams.push(mut.createInternalSeam(points));
+    });
+    seamDrawMode = false;
+    seamDraftNodes = [];
+    app.markNextEvaluationImmediate();
+    app.notify("Internal seam added. Edit its type, nodes and label in the inspector.", "success");
+  }
+
+  function toggleSeamDrawMode(): void {
+    if (!piece) return;
+    if (seamDrawMode) {
+      if (seamDraftNodes.length >= 2) finishSeamDraft();
+      else cancelSeamDraw();
+      return;
+    }
+    seamDrawMode = true;
+    seamDraftNodes = [];
+    addPointMode = false;
+    connectionMode = false;
+    activeMultiConnectionId = null;
+  }
+
+  function patchInternalSeam(id: string, patch: Partial<InternalSeamDef>, key: string): void {
+    editPiece(
+      (draft) => {
+        if (!draft.internalSeams) draft.internalSeams = [];
+        const seam = draft.internalSeams.find((item) => item.id === id);
+        if (seam) Object.assign(seam, patch);
+      },
+      { coalesce: `internal-seam:${id}:${key}` },
+    );
+  }
+
+  function removeInternalSeam(id: string): void {
+    editPiece((draft) => {
+      if (!draft.internalSeams) draft.internalSeams = [];
+      draft.internalSeams = draft.internalSeams.filter((item) => item.id !== id);
+    });
   }
 
   function toggleConnectionMode(): void {
@@ -830,6 +901,8 @@
     }
     connectionMode = true;
     addPointMode = false;
+    seamDrawMode = false;
+    seamDraftNodes = [];
     activeMultiConnectionId = null;
   }
 
@@ -877,6 +950,15 @@
     }
     if (event.button !== 0) return;
     selectedConnectionId = null;
+    if (seamDrawMode) {
+      if (event.detail >= 2 && seamDraftNodes.length >= 2) {
+        finishSeamDraft();
+        return;
+      }
+      const coords = clientToBase(event.clientX, event.clientY);
+      seamDraftNodes = [...seamDraftNodes, { x: roundClean(coords.x, 4), y: roundClean(coords.y, 4) }];
+      return;
+    }
     if (connectionMode) {
       if (connectionType === "close") return;
       const coords = clientToBase(event.clientX, event.clientY);
@@ -1101,6 +1183,10 @@
     if (hasOpenModal()) return;
     if (event.key === "Escape") {
       let handled = false;
+      if (seamDrawMode) {
+        cancelSeamDraw();
+        handled = true;
+      }
       if (connectionMode) {
         connectionMode = false;
         activeMultiConnectionId = null;
@@ -1160,6 +1246,11 @@
     if (plain && !event.shiftKey && lower === "s") {
       event.preventDefault();
       snapToGrid = !snapToGrid;
+      return;
+    }
+    if (seamDrawMode && key === "Enter") {
+      event.preventDefault();
+      finishSeamDraft();
       return;
     }
     if (plain && !event.shiftKey && key === "[") {
@@ -1559,12 +1650,19 @@
     const result = app.seamEvals[seamId];
     if (!seam || !result?.ok) return;
     app.edit((draft) => {
-      for (const [pieceId, edge] of [
-        [seam.aPieceId, seam.aEdge],
-        [seam.bPieceId, seam.bEdge],
-      ] as const) {
+      const addSide = (pieceId: string, edge: number, seamIdValue: string | null) => {
         const target = draft.pieces.find((item) => item.id === pieceId);
-        if (!target) continue;
+        if (!target) return;
+        if (seamIdValue) {
+          if (!target.internalSeams) target.internalSeams = [];
+          const seamDef = target.internalSeams.find((item) => item.id === seamIdValue);
+          if (!seamDef) return;
+          const notch = mut.createNotch("at");
+          notch.value = seam.fraction;
+          notch.label = "seam";
+          seamDef.notches.push(notch);
+          return;
+        }
         const operation = mut.createOperation("add_notch", edge);
         if (operation.type === "add_notch") {
           operation.mode = "at";
@@ -1572,21 +1670,54 @@
           operation.label = "seam";
         }
         target.operations.push(operation);
-      }
+      };
+      addSide(seam.aPieceId, seam.aEdge, seam.aSeamId);
+      addSide(seam.bPieceId, seam.bEdge, seam.bSeamId);
     });
-    app.notify("Matching notches were added as post-build operations on both pieces.", "success");
+    app.notify("Matching notches were added to both seam targets.", "success");
   }
 
-  function seamEdges(pieceId: string, current: number): { index: number; label: string }[] {
+  function seamTargets(
+    pieceId: string,
+    currentEdge: number,
+    currentSeamId: string | null,
+  ): { value: string; label: string }[] {
     const evalResult = app.pieceEvals[pieceId];
+    const pieceDef = app.project.pieces.find((item) => item.id === pieceId);
     const options = (evalResult?.edges ?? []).map((edge) => ({
-      index: edge.index,
-      label: `${edge.letter} (e${edge.index}) · ${formatLength(edge.lengthMm, displayUnit, 1)}`,
+      value: `edge:${edge.index}`,
+      label: `Edge ${edge.letter} (e${edge.index}) · ${formatLength(edge.lengthMm, displayUnit, 1)}`,
     }));
-    if (!options.some((item) => item.index === current)) {
-      options.push({ index: current, label: `Edge ${current} (not built yet)` });
+    if (!options.some((item) => item.value === `edge:${currentEdge}`)) {
+      options.push({ value: `edge:${currentEdge}`, label: `Edge ${currentEdge} (not built yet)` });
+    }
+    const seams = pieceDef?.internalSeams ?? [];
+    for (const [index, seam] of seams.entries()) {
+      const evaluated = evalResult?.internalSeams?.find((item) => item.index === index);
+      const lengthText = evaluated ? ` · ${formatLength(evaluated.lengthMm, displayUnit, 1)}` : "";
+      options.push({
+        value: `seam:${seam.id}`,
+        label: `Internal seam: ${seam.label || `Seam ${index + 1}`}${lengthText}`,
+      });
+    }
+    if (currentSeamId && !options.some((item) => item.value === `seam:${currentSeamId}`)) {
+      options.push({ value: `seam:${currentSeamId}`, label: "Internal seam (missing)" });
     }
     return options;
+  }
+
+  function setSeamTarget(id: string, side: "a" | "b", value: string): void {
+    if (value.startsWith("seam:")) {
+      const seamId = value.slice(5);
+      patchSeam(id, side === "a" ? { aSeamId: seamId } : { bSeamId: seamId }, `${side}Target`);
+    } else {
+      const edge = Number(value.slice(5));
+      patchSeam(
+        id,
+        side === "a" ? { aSeamId: null, aEdge: edge } : { bSeamId: null, bEdge: edge },
+        `${side}Target`,
+      );
+    }
   }
 </script>
 
@@ -1675,6 +1806,16 @@
       >
         Add connection
       </button>
+      <button
+        class="btn"
+        class:primary={seamDrawMode}
+        onclick={toggleSeamDrawMode}
+        disabled={!piece}
+        data-hint={HINTS.internalSeamDraw}
+        aria-pressed={seamDrawMode}
+      >
+        {seamDrawMode ? (seamDraftNodes.length >= 2 ? "Finish seam" : "Cancel seam") : "Draw seam"}
+      </button>
       <span class="spacer"></span>
       <div class="row" role="group" aria-label="Canvas zoom">
         <button class="btn small" onclick={() => zoomBy(1 / 1.25)} data-hint={HINTS["Zoom out"]} aria-label="Zoom out">−</button>
@@ -1709,7 +1850,7 @@
         <svg
           bind:this={overlaySvg}
           class="overlay"
-          class:pointer={addPointMode || connectionMode}
+          class:pointer={addPointMode || connectionMode || seamDrawMode}
           class:panning={panning !== null}
           class:dragging-point={dragging !== null}
           width={stageW}
@@ -1753,6 +1894,16 @@
               }}
             />
           {/each}
+          {#if seamDraftViews.length > 0}
+            <g class="seam-draft" pointer-events="none">
+              {#if seamDraftViews.length > 1}
+                <polyline class="seam-draft-line" points={seamDraftPoints} />
+              {/if}
+              {#each seamDraftViews as point, index (index)}
+                <circle class="seam-draft-node" cx={point.sx} cy={point.sy} r="4.5" />
+              {/each}
+            </g>
+          {/if}
           {#each pointViews as point (point.id)}
             <g
               class="point-handle"
@@ -1835,7 +1986,9 @@
         {/if}
         {#if piece}
           <div class="stage-note">
-            {#if connectionMode}
+            {#if seamDrawMode}
+              Draw internal seam: click the canvas to add nodes ({seamDraftNodes.length}) · Enter or double-click finishes · Esc cancels
+            {:else if connectionMode}
               {#if connectionType === "close"}
                 Connection mode: close — click a point to close · Esc stops
               {:else if mut.isMultiPointConnection(connectionType)}
@@ -2088,6 +2241,30 @@
                 onAddNotch={addNotch}
                 onPatchNotch={patchNotch}
                 onRemoveNotch={removeNotch}
+              />
+            {/each}
+          </div>
+        </details>
+
+        <details class="section" open={piece.internalSeams.length > 0 || seamDrawMode}>
+          <summary><span class="summary-title">Internal seams <span class="badge">{piece.internalSeams.length}</span></span></summary>
+          <div class="section-body">
+            <div class="row wrap mb">
+              <button class="btn small" class:primary={seamDrawMode} onclick={toggleSeamDrawMode} data-hint={HINTS.internalSeamDraw}>
+                {seamDrawMode ? (seamDraftNodes.length >= 2 ? "Finish seam" : "Cancel seam") : "Draw seam"}
+              </button>
+              <span class="muted tiny" data-hint={HINTS.internalSeamsHint}>Sewing/attachment guide lines · Enter finishes · Esc cancels</span>
+            </div>
+            {#if piece.internalSeams.length === 0}
+              <div class="muted small">No internal seams yet. Click Draw seam and place points inside the piece.</div>
+            {/if}
+            {#each piece.internalSeams as seam, index (seam.id)}
+              <InternalSeamEditor
+                {seam}
+                {index}
+                {baseUnit}
+                onChange={patchInternalSeam}
+                onRemove={removeInternalSeam}
               />
             {/each}
           </div>
@@ -2412,7 +2589,7 @@
           <div class="section-body">
             <div class="row mb">
               <button class="btn small" onclick={addSeam} disabled={app.project.pieces.length === 0}>+ Seam check</button>
-              <span class="muted tiny">Compares full stitch edges and suggests matching notches.</span>
+              <span class="muted tiny">Compares full stitch edges or internal seam lines and suggests matching notches.</span>
             </div>
             {#each app.project.seams as seam (seam.id)}
               {@const seamResult = app.seamEvals[seam.id]}
@@ -2424,17 +2601,20 @@
                 <div class="grid2">
                   <div class="field">
                     <label>A piece</label>
-                    <select value={seam.aPieceId} onchange={(event) => patchSeam(seam.id, { aPieceId: event.currentTarget.value, aEdge: 0 }, "aPieceId")}>
+                    <select value={seam.aPieceId} onchange={(event) => patchSeam(seam.id, { aPieceId: event.currentTarget.value, aEdge: 0, aSeamId: null }, "aPieceId")}>
                       {#each app.project.pieces as item (item.id)}
                         <option value={item.id}>{item.label || item.name}</option>
                       {/each}
                     </select>
                   </div>
                   <div class="field">
-                    <label>A edge</label>
-                    <select value={seam.aEdge} onchange={(event) => patchSeam(seam.id, { aEdge: Number(event.currentTarget.value) }, "aEdge")}>
-                      {#each seamEdges(seam.aPieceId, seam.aEdge) as option (option.index)}
-                        <option value={option.index}>{option.label}</option>
+                    <label data-hint={HINTS["Seam target"]}>A target</label>
+                    <select
+                      value={seam.aSeamId ? `seam:${seam.aSeamId}` : `edge:${seam.aEdge}`}
+                      onchange={(event) => setSeamTarget(seam.id, "a", event.currentTarget.value)}
+                    >
+                      {#each seamTargets(seam.aPieceId, seam.aEdge, seam.aSeamId) as option (option.value)}
+                        <option value={option.value}>{option.label}</option>
                       {/each}
                     </select>
                   </div>
@@ -2442,17 +2622,20 @@
                 <div class="grid2 mt">
                   <div class="field">
                     <label>B piece</label>
-                    <select value={seam.bPieceId} onchange={(event) => patchSeam(seam.id, { bPieceId: event.currentTarget.value, bEdge: 0 }, "bPieceId")}>
+                    <select value={seam.bPieceId} onchange={(event) => patchSeam(seam.id, { bPieceId: event.currentTarget.value, bEdge: 0, bSeamId: null }, "bPieceId")}>
                       {#each app.project.pieces as item (item.id)}
                         <option value={item.id}>{item.label || item.name}</option>
                       {/each}
                     </select>
                   </div>
                   <div class="field">
-                    <label>B edge</label>
-                    <select value={seam.bEdge} onchange={(event) => patchSeam(seam.id, { bEdge: Number(event.currentTarget.value) }, "bEdge")}>
-                      {#each seamEdges(seam.bPieceId, seam.bEdge) as option (option.index)}
-                        <option value={option.index}>{option.label}</option>
+                    <label data-hint={HINTS["Seam target"]}>B target</label>
+                    <select
+                      value={seam.bSeamId ? `seam:${seam.bSeamId}` : `edge:${seam.bEdge}`}
+                      onchange={(event) => setSeamTarget(seam.id, "b", event.currentTarget.value)}
+                    >
+                      {#each seamTargets(seam.bPieceId, seam.bEdge, seam.bSeamId) as option (option.value)}
+                        <option value={option.value}>{option.label}</option>
                       {/each}
                     </select>
                   </div>

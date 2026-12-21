@@ -144,6 +144,13 @@ try {
   await openExample("feature-playground");
   await shot("feature-curved.jpg");
 
+  await section("Internal seams").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(250);
+  await shot("internal-seams.jpg");
+  await section("Seam matching").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(250);
+  await shot("internal-seam-matching.jpg");
+
   await page.locator("aside.panel").first().locator(".piece-item").filter({ hasText: "Patch pocket" }).click();
   await page.waitForTimeout(800);
   await section("Holes").scrollIntoViewIfNeeded();

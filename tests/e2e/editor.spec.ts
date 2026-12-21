@@ -1887,6 +1887,85 @@ test("project files: save, new, load, validation errors and autosave restore", a
   await expect(page.locator(".svg-preview-layer svg text.edge-label")).toHaveCount(4);
 });
 
+test("internal seams can be drawn, edited and included in seam matching", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+
+  const overlay = page.locator("svg.overlay").first();
+  const box = await overlay.boundingBox();
+  if (!box) throw new Error("Overlay canvas is not visible");
+  await page.locator(".toolbar-row").getByRole("button", { name: "Draw seam", exact: true }).click();
+  await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.45);
+  await expect(page.locator(".stage-note")).toContainText("Draw internal seam");
+  await page.mouse.click(box.x + box.width * 0.55, box.y + box.height * 0.5);
+  await page.mouse.click(box.x + box.width * 0.7, box.y + box.height * 0.45);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".seam-draft")).toHaveCount(0);
+
+  const internal = section(page, "Internal seams");
+  await expect(internal.locator(".internal-seam-card")).toHaveCount(1);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+  await expect(page.locator(".piece-preview svg .internal-seam")).toHaveCount(1);
+
+  const card = internal.locator(".internal-seam-card");
+  await card.locator('input[aria-label="Internal seam label"]').fill("Strap line");
+  await expect(page.locator(".piece-preview svg .internal-seam-label")).toHaveText("Strap line");
+
+  // Nodes are editable expressions and changing type keeps the seam valid.
+  await card.locator('input[aria-label="Seam node 1 x"]').fill("1");
+  await card.locator('input[aria-label="Seam node 1 y"]').fill("2");
+  await card.locator('input[aria-label="Seam node 3 x"]').fill("7");
+  await card.locator('input[aria-label="Seam node 3 y"]').fill("2");
+  await expect(pieceBadge(page)).toHaveText("valid");
+
+  // A missing internal seam in a seam check reports an error instead of crashing.
+  await page.locator("aside.panel").first().getByRole("button", { name: "Duplicate", exact: true }).click();
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".piece-preview svg .internal-seam")).toHaveCount(1);
+
+  const seams = await openSection(page, "Seam matching");
+  await seams.getByRole("button", { name: "+ Seam check" }).click();
+  const seamCard = seams.locator(".card").first();
+  const selects = seamCard.locator("select");
+  const aTarget = selects.nth(1);
+  const seamOption = await aTarget
+    .locator("option")
+    .filter({ hasText: "Internal seam: Strap line" })
+    .first()
+    .getAttribute("value");
+  if (!seamOption) throw new Error("Internal seam option missing in seam target picker");
+  await aTarget.selectOption(seamOption);
+  const bTarget = selects.nth(3);
+  const bSeamOption = await bTarget
+    .locator("option")
+    .filter({ hasText: "Internal seam: Strap line" })
+    .first()
+    .getAttribute("value");
+  if (!bSeamOption) throw new Error("Internal seam option missing on side B");
+  await bTarget.selectOption(bSeamOption);
+  await expect(seams.locator(".badge.ok")).toHaveText("matched");
+  await expect(seamCard).toContainText("Internal seam");
+  await seams.getByRole("button", { name: "Add matching notches at this fraction" }).click();
+  await expect(card.locator('input[aria-label="Seam notch value"]')).toHaveCount(1);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await page.waitForTimeout(500);
+  await expect(page.locator(".piece-preview svg .internal-seam-notch")).not.toHaveCount(0);
+
+  // Sheet preview renders internal seams and the appearance toggle controls them.
+  await page.getByRole("button", { name: /^Sheet/ }).click();
+  await page.getByRole("button", { name: "+ First piece" }).click();
+  await expect(page.locator(".svg-preview-layer svg .internal-seam")).toHaveCount(1);
+  const seamToggle = section(page, "Sheet appearance")
+    .locator("label")
+    .filter({ hasText: "internal seams" })
+    .locator('input[type="checkbox"]');
+  await seamToggle.uncheck();
+  await expect(page.locator(".svg-preview-layer svg .internal-seam")).toHaveCount(0);
+  await seamToggle.check();
+  await expect(page.locator(".svg-preview-layer svg .internal-seam")).toHaveCount(1);
+});
+
 test("live examples load from the query string and the wiki link is available", async ({ page }) => {
   await page.goto("/?example=stuff-sack", { waitUntil: "domcontentloaded" });
   await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });
