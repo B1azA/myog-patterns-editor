@@ -1546,13 +1546,17 @@ test("piece arc3 accumulates exactly two waypoints and arc uses an auto or expli
 test("piece preview text and lines keep constant screen size across zoom", async ({ page }) => {
   await openApp(page);
   await buildRectanglePiece(page);
+  await page.locator("#piece-material").fill("Denim");
+  await page.waitForTimeout(200);
   const preview = page.locator(".piece-preview svg");
-  const text = preview.locator("text").first();
+  const text = preview.locator("text.edge-label").first();
   const cut = preview.locator(".cut").first();
   await expect(cut).toHaveCSS("vector-effect", "non-scaling-stroke");
   await expect(cut).toHaveCSS("stroke-width", "1.6px");
   const textBoxBefore = await text.boundingBox();
   if (!textBoxBefore) throw new Error("Preview text missing");
+  const metadata = preview.locator("text.piece-label");
+  await expect(metadata).toHaveCount(3);
   const stage = page.locator(".svg-stage");
   const stageBox = await stage.boundingBox();
   if (!stageBox) throw new Error("Stage missing");
@@ -1563,6 +1567,15 @@ test("piece preview text and lines keep constant screen size across zoom", async
   const textBoxFar = await text.boundingBox();
   if (!textBoxFar) throw new Error("Preview text missing after zoom out");
   expect(Math.abs(textBoxFar.height - textBoxBefore.height)).toBeLessThan(1.5);
+  // Metadata lines stay separated and readable when zoomed far out.
+  const metadataBoxes = await Promise.all(
+    [0, 1, 2].map(async (index) => (await metadata.nth(index).boundingBox())!),
+  );
+  for (let index = 1; index < metadataBoxes.length; index += 1) {
+    expect(metadataBoxes[index].y).toBeGreaterThanOrEqual(
+      metadataBoxes[index - 1].y + metadataBoxes[index - 1].height - 1,
+    );
+  }
   // And zooming in keeps the same screen size instead of growing.
   await page.mouse.wheel(0, -1800);
   await page.waitForTimeout(250);

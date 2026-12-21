@@ -298,17 +298,39 @@
     const zoom = view.zoom;
     const layer = previewLayer;
     if (!svg || !layer || !Number.isFinite(zoom) || zoom <= 0) return;
-    for (const node of layer.querySelectorAll("svg text")) {
-      const element = node as SVGTextElement;
-      let original = element.dataset.originalFontSize;
-      if (original === undefined) {
-        original = element.getAttribute("font-size") ?? "";
-        if (original) element.dataset.originalFontSize = original;
+    const textElements = Array.from(layer.querySelectorAll("svg text")) as SVGTextElement[];
+    for (const element of textElements) {
+      if (element.dataset.originalFontSize === undefined) {
+        element.dataset.originalFontSize = element.getAttribute("font-size") ?? "";
       }
-      const sizeMm = Number.parseFloat(original);
+      const sizeMm = Number.parseFloat(element.dataset.originalFontSize);
       if (!Number.isFinite(sizeMm) || sizeMm <= 0) continue;
       const targetPx = sizeMm * DEFAULT_ZOOM;
       element.style.fontSize = `${targetPx / zoom}px`;
+    }
+    // The metadata block consists of several separate text lines whose original
+    // baselines were spaced in millimetres. Scale their positions as a block by
+    // the same factor as their fonts so the lines never collapse into each other.
+    const metadata = textElements.filter((element) => element.classList.contains("piece-label"));
+    if (metadata.length > 0) {
+      for (const element of metadata) {
+        if (element.dataset.originalX === undefined) {
+          element.dataset.originalX = element.getAttribute("x") ?? "0";
+          element.dataset.originalY = element.getAttribute("y") ?? "0";
+        }
+      }
+      const scale = DEFAULT_ZOOM / zoom;
+      const originals = metadata.map((element) => ({
+        element,
+        x: Number.parseFloat(element.dataset.originalX ?? "0"),
+        y: Number.parseFloat(element.dataset.originalY ?? "0"),
+      }));
+      const centerX = originals.reduce((sum, item) => sum + item.x, 0) / originals.length;
+      const centerY = originals.reduce((sum, item) => sum + item.y, 0) / originals.length;
+      for (const item of originals) {
+        item.element.setAttribute("x", String(centerX + (item.x - centerX) * scale));
+        item.element.setAttribute("y", String(centerY + (item.y - centerY) * scale));
+      }
     }
   });
 
