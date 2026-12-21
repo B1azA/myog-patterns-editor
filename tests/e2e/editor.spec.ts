@@ -141,12 +141,19 @@ test("piece canvas: grid, stable view, pan/zoom, fixed-size points, drag clamp, 
   const stageBox = await stage.boundingBox();
   if (!stageBox) throw new Error("Canvas stage is missing");
 
-  // Grid is visible exactly when snapping is enabled.
+  // Grid has its own checkbox and is independent of snapping.
   await expect(page.locator(".grid-layer")).toHaveCount(1);
   expect(await page.locator(".grid-layer line").count()).toBeGreaterThan(4);
+  const gridCheckbox = page.locator(".toolbar-row label.check").filter({ hasText: "grid" }).locator('input[type="checkbox"]');
   const snapCheckbox = page.locator(".toolbar-row label.check").filter({ hasText: "snap" }).locator('input[type="checkbox"]');
-  await snapCheckbox.uncheck();
+  await gridCheckbox.uncheck();
   await expect(page.locator(".grid-layer")).toHaveCount(0);
+  await snapCheckbox.uncheck();
+  await gridCheckbox.check();
+  await expect(page.locator(".grid-layer")).toHaveCount(1);
+  await gridCheckbox.uncheck();
+  await expect(page.locator(".grid-layer")).toHaveCount(0);
+  await gridCheckbox.check();
   await snapCheckbox.check();
   await expect(page.locator(".grid-layer")).toHaveCount(1);
 
@@ -275,6 +282,209 @@ test("piece canvas: grid, stable view, pan/zoom, fixed-size points, drag clamp, 
   await expect(page.locator("svg.overlay .sketch line")).toHaveCount(3);
   await expect(connections.locator(".card")).toHaveCount(3);
   await expect(page.locator(".error-box")).toContainText("Live preview paused");
+});
+
+test("piece points: start/last/active colours, cursor icons, arrow keys and global variable error placement", async ({
+  page,
+}) => {
+  await openApp(page);
+  await addRectanglePoints(page);
+  const points = section(page, "Points");
+  const handles = page.locator("svg.overlay g.point-handle");
+  const dots = page.locator("svg.overlay g.point-handle circle.point-dot");
+  const fillOf = async (index: number) => dots.nth(index).getAttribute("fill");
+
+  // Canvas background shows a grab cursor, point handles a move cursor.
+  await expect(page.locator("svg.overlay")).toHaveCSS("cursor", "grab");
+  await expect(handles.nth(0)).toHaveCSS("cursor", "move");
+
+  // Start point is teal; the last connection target is amber.
+  await page.locator("#start-point").selectOption({ label: "A" });
+  await expect.poll(() => fillOf(0)).toBe("#1f6f5c");
+  await page.getByLabel("Connection type").selectOption("line");
+  await page.getByRole("button", { name: "Add connection" }).click();
+  await points.getByRole("button", { name: "Use as target" }).nth(1).click();
+  await expect.poll(() => fillOf(1)).toBe("#f59e0b");
+  expect(await fillOf(0)).toBe("#1f6f5c");
+  await page.getByRole("button", { name: "Add connection" }).click();
+  await points.getByRole("button", { name: "Use as target" }).nth(2).click();
+  await expect.poll(() => fillOf(2)).toBe("#f59e0b");
+  expect(await fillOf(1)).toBe("#ffffff");
+
+  // While dragging, the active point turns red and the cursor is the move icon.
+  const aBox = await handles.nth(0).boundingBox();
+  if (!aBox) throw new Error("Point A handle missing");
+  await page.mouse.move(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(aBox.x + aBox.width / 2 + 28, aBox.y + aBox.height / 2 + 10, { steps: 3 });
+  await expect(handles.nth(0)).toHaveClass(/active/);
+  await expect.poll(() => fillOf(0)).toBe("#e11d48");
+  await expect(page.locator("svg.overlay")).toHaveCSS("cursor", "move");
+  await page.mouse.up();
+  await expect.poll(() => fillOf(0)).toBe("#1f6f5c");
+
+  // Panning shows the grabbing cursor.
+  const stageBox = await page.locator(".svg-stage").boundingBox();
+  if (!stageBox) throw new Error("Stage missing");
+  await page.mouse.move(stageBox.x + stageBox.width * 0.9, stageBox.y + stageBox.height * 0.12);
+  await page.mouse.down();
+  await expect(page.locator("svg.overlay")).toHaveCSS("cursor", "grabbing");
+  await page.mouse.up();
+  await page.click('button[aria-label="Fit piece"]');
+  await page.waitForTimeout(200);
+
+  // Clicking a point selects it; arrow keys move it by gridStep, Ctrl+arrow by one tenth.
+  const dBox = await handles.nth(3).boundingBox();
+  if (!dBox) throw new Error("Point D handle missing");
+  await page.mouse.click(dBox.x + dBox.width / 2, dBox.y + dBox.height / 2);
+  await expect(handles.nth(3)).toHaveClass(/selected/);
+  const xInput = points.locator('input[aria-label="Point x expression"]').nth(3);
+  const yInput = points.locator('input[aria-label="Point y expression"]').nth(3);
+  const beforeX = Number(await xInput.inputValue());
+  const beforeY = Number(await yInput.inputValue());
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => Number(await xInput.inputValue())).toBeCloseTo(beforeX + 1, 4);
+  await page.keyboard.press("Control+ArrowUp");
+  await expect.poll(async () => Number(await yInput.inputValue())).toBeCloseTo(beforeY - 0.1, 4);
+
+  // ArrowUp/Down inside numeric expression cells use the same grid steps.
+  await xInput.focus();
+  const cellX = Number(await xInput.inputValue());
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(async () => Number(await xInput.inputValue())).toBeCloseTo(cellX + 1, 4);
+  await page.keyboard.press("Control+ArrowUp");
+  await expect.poll(async () => Number(await xInput.inputValue())).toBeCloseTo(cellX + 1.1, 4);
+
+  // Global variable errors appear in the canvas notice area, not above the tabs.
+  const leftPanel = page.locator("aside.panel").first();
+  await leftPanel.getByRole("button", { name: "+ Variable" }).click();
+  await expect(page.locator(".canvas-notices .error-box")).toContainText("Variable name must not be empty");
+  await expect(page.locator(".app-shell > .error-box")).toHaveCount(0);
+  await leftPanel.locator('input[placeholder="name"]').fill("W");
+  await leftPanel.locator('input[placeholder="expression"]').fill("10");
+  await expect(page.locator(".canvas-notices .error-box")).toHaveCount(0);
+});
+
+test("sheet and fabric canvas: zoom, grid, clamped dragging, arrow keys and numeric stepping", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  await page.getByRole("button", { name: /^Sheet/ }).click();
+  await page.waitForTimeout(350);
+  await page.getByRole("button", { name: "+ First piece" }).click();
+  await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
+  const stage = page.locator(".svg-stage");
+  let stageBox = await stage.boundingBox();
+  if (!stageBox) throw new Error("Sheet stage missing");
+
+  // Grid checkbox on Sheet is independent of snap.
+  const gridCheckbox = page.locator(".toolbar-row label.check").filter({ hasText: "grid" }).locator('input[type="checkbox"]');
+  await expect(page.locator(".grid-layer")).toHaveCount(1);
+  await gridCheckbox.uncheck();
+  await expect(page.locator(".grid-layer")).toHaveCount(0);
+  await gridCheckbox.check();
+  await expect(page.locator(".grid-layer")).toHaveCount(1);
+
+  // Wheel zoom magnifies the placement; cursor changes for piece dragging.
+  const pieceRect = page.locator('svg.overlay rect[style*="cursor:move"]').first();
+  const initialBox = await pieceRect.boundingBox();
+  if (!initialBox) throw new Error("Sheet placement rectangle missing");
+  await page.mouse.move(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
+  await page.mouse.wheel(0, -400);
+  await page.waitForTimeout(250);
+  const zoomedBox = await pieceRect.boundingBox();
+  expect(zoomedBox!.width).toBeGreaterThan(initialBox.width * 1.1);
+  await expect(page.locator("svg.overlay")).toHaveCSS("cursor", "grab");
+  await expect(pieceRect).toHaveCSS("cursor", "move");
+
+  // Dragging far outside the canvas is clamped to the visible area.
+  await page.mouse.move(zoomedBox!.x + zoomedBox!.width / 2, zoomedBox!.y + zoomedBox!.height / 2);
+  await page.mouse.down();
+  await expect(page.locator("svg.overlay")).toHaveCSS("cursor", "move");
+  await page.mouse.move(stageBox.x + stageBox.width + 500, stageBox.y + stageBox.height + 500, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(450);
+  const clampedBox = await pieceRect.boundingBox();
+  expect(clampedBox!.x).toBeGreaterThanOrEqual(stageBox.x - 2);
+  expect(clampedBox!.x + clampedBox!.width).toBeLessThanOrEqual(stageBox.x + stageBox.width + 2);
+  expect(clampedBox!.y).toBeGreaterThanOrEqual(stageBox.y - 2);
+  expect(clampedBox!.y + clampedBox!.height).toBeLessThanOrEqual(stageBox.y + stageBox.height + 2);
+  await expect(page.locator(".error-box")).toHaveCount(0);
+  await page.getByRole("button", { name: "Fit sheet" }).click();
+  await page.waitForTimeout(200);
+
+  // Selected instance moves with arrow keys and numeric cells step the same way.
+  const instX = page.locator('input[id^="inst-x-"]');
+  const instY = page.locator('input[id^="inst-y-"]');
+  const sheetX = Number(await instX.inputValue());
+  const sheetY = Number(await instY.inputValue());
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => Number(await instX.inputValue())).toBeCloseTo(sheetX + 1, 4);
+  await page.keyboard.press("Control+ArrowDown");
+  await expect.poll(async () => Number(await instY.inputValue())).toBeCloseTo(sheetY + 0.1, 4);
+  await instX.focus();
+  const cellSheetX = Number(await instX.inputValue());
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(async () => Number(await instX.inputValue())).toBeCloseTo(cellSheetX + 1, 4);
+  await page.keyboard.press("Control+ArrowUp");
+  await expect.poll(async () => Number(await instX.inputValue())).toBeCloseTo(cellSheetX + 1.1, 4);
+
+  // Fabric roll: auto layout, grid toggle, zoom and clamped dragging.
+  await page.getByRole("button", { name: /^Fabric rolls/ }).click();
+  await page.waitForTimeout(350);
+  await page.getByRole("button", { name: "Auto layout" }).click();
+  const placements = section(page, "Placements");
+  await expect(placements.locator(".card")).toHaveCount(1);
+  await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
+  stageBox = await stage.boundingBox();
+  if (!stageBox) throw new Error("Fabric stage missing");
+  const fabricGrid = page.locator(".toolbar-row label.check").filter({ hasText: "grid" }).locator('input[type="checkbox"]');
+  await expect(page.locator(".grid-layer")).toHaveCount(1);
+  await fabricGrid.uncheck();
+  await expect(page.locator(".grid-layer")).toHaveCount(0);
+  await fabricGrid.check();
+  await expect(page.locator(".grid-layer")).toHaveCount(1);
+
+  const rollRect = page.locator('svg.overlay rect[style*="cursor:move"]').first();
+  const rollInitial = await rollRect.boundingBox();
+  if (!rollInitial) throw new Error("Roll placement rectangle missing");
+  await page.mouse.move(rollInitial.x + rollInitial.width / 2, rollInitial.y + rollInitial.height / 2);
+  await page.mouse.wheel(0, -450);
+  await page.waitForTimeout(250);
+  const rollZoomed = await rollRect.boundingBox();
+  expect(rollZoomed!.width).toBeGreaterThan(rollInitial.width * 1.1);
+  await expect(page.locator("svg.overlay")).toHaveCSS("cursor", "grab");
+  await expect(rollRect).toHaveCSS("cursor", "move");
+
+  await page.mouse.move(rollZoomed!.x + rollZoomed!.width / 2, rollZoomed!.y + rollZoomed!.height / 2);
+  await page.mouse.down();
+  await expect(page.locator("svg.overlay")).toHaveCSS("cursor", "move");
+  await page.mouse.move(stageBox.x + stageBox.width + 500, stageBox.y + stageBox.height + 500, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(450);
+  const rollClamped = await rollRect.boundingBox();
+  expect(rollClamped!.x).toBeGreaterThanOrEqual(stageBox.x - 2);
+  expect(rollClamped!.x + rollClamped!.width).toBeLessThanOrEqual(stageBox.x + stageBox.width + 2);
+  expect(rollClamped!.y).toBeGreaterThanOrEqual(stageBox.y - 2);
+  expect(rollClamped!.y + rollClamped!.height).toBeLessThanOrEqual(stageBox.y + stageBox.height + 2);
+  await expect(page.locator(".error-box")).toHaveCount(0);
+  await page.getByRole("button", { name: "Fit roll" }).click();
+  await page.waitForTimeout(200);
+
+  // Selected roll placement: body arrows and numeric Y cell stepping.
+  const placementCard = placements.locator(".card").first();
+  await placementCard.locator("button.piece-item").click();
+  const placementY = placementCard.locator('input[type="number"]').nth(1);
+  const rollY = Number(await placementY.inputValue());
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(async () => Number(await placementY.inputValue())).toBeCloseTo(rollY - 1, 4);
+  await page.keyboard.press("Control+ArrowUp");
+  await expect.poll(async () => Number(await placementY.inputValue())).toBeCloseTo(rollY - 1.1, 4);
+  await placementY.focus();
+  const cellRollY = Number(await placementY.inputValue());
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(async () => Number(await placementY.inputValue())).toBeCloseTo(cellRollY + 1, 4);
+  await page.keyboard.press("Control+ArrowUp");
+  await expect.poll(async () => Number(await placementY.inputValue())).toBeCloseTo(cellRollY + 1.1, 4);
 });
 
 test("project files: save, new, load, validation errors and autosave restore", async ({ page }) => {

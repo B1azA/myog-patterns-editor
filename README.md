@@ -16,10 +16,22 @@ backend: hosting is plain static files, suitable for GitHub Pages.
   post-build operations (notches, darts, mirror, mirror join, rotate, translate,
   rename), free text annotations, metadata, structured quantity and seam
   matching with matching-notch suggestions.
+- **Canvas interaction** (Piece, Sheet and Fabric): mouse wheel zooms around the
+  cursor, dragging empty canvas or the middle mouse button pans, and `Fit`
+  restores the full view. The grid and snapping have separate checkboxes and
+  share the grid-step value. Arrow keys move the selected point, sheet instance
+  or roll placement by one grid step (`Ctrl`/`Cmd` + arrow = one tenth); the
+  same stepping works with `ArrowUp`/`ArrowDown` inside numeric X/Y cells.
+  Mouse dragging is clamped to the visible canvas (zoom out or pan to reach
+  further); typed Piece point coordinates automatically pan/zoom so the point
+  stays visible. Point handles keep constant screen size, and start, last
+  connection target, selected and actively dragged points are colour-coded.
+  Invalid pieces show a live schematic of the current points/connections
+  instead of a stale preview.
 - **Live preview**: stitch line (dashed red), cut line (black), holes, notches,
-  darts, edge labels and annotations are rendered by the real library. A
-  thorough error is shown while the last valid preview stays visible, so an
-  invalid intermediate edit never breaks the app.
+  darts, edge labels and annotations are rendered by the real library. Errors
+  appear as a non-resizing notice over the canvas while the piece stays
+  editable.
 - **Sheet**: manually place instances of piece definitions, drag them on the
   sheet or enter exact X/Y/rotation/mirror values, snap to grid and to the
   bounding-box edges/centres of other pieces, rotate with a handle (15° snap,

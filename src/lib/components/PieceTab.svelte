@@ -49,7 +49,9 @@
   let view = $state({ centerX: 0, centerY: 0, zoom: DEFAULT_ZOOM });
   let addPointMode = $state(false);
   let snapToGrid = $state(true);
+  let showGrid = $state(true);
   let gridStep = $state(1);
+  let selectedPointId = $state<string | null>(null);
   let connectionType = $state<ConnectionType>("line");
   let pendingType = $state<ConnectionType | null>(null);
   let newOperationType = $state<OperationType>("add_notch");
@@ -60,15 +62,15 @@
   let pendingRevealPointId = $state<string | null>(null);
   let pendingRevealRevision = 0;
 
-  let panning: {
+  let panning = $state<{
     pointerId: number;
     startClientX: number;
     startClientY: number;
     startCenterX: number;
     startCenterY: number;
-  } | null = null;
+  } | null>(null);
 
-  let dragging: {
+  let dragging = $state<{
     pointId: string;
     pointerId: number;
     startClientX: number;
@@ -80,7 +82,7 @@
     maxX: number;
     minY: number;
     maxY: number;
-  } | null = null;
+  } | null>(null);
 
   const piece = $derived.by(() => app.project.pieces.find((item) => item.id === app.ui.selectedPieceId) ?? null);
   const evaluation = $derived.by(() => (piece ? app.pieceEvals[piece.id] : undefined));
@@ -97,6 +99,15 @@
     const startId = piece?.start.pointId;
     if (!startId) return null;
     return worldPoints.find((item) => item.id === startId) ?? null;
+  });
+
+  const lastTargetPointId = $derived.by<string | null>(() => {
+    if (!piece) return null;
+    let target: string | null = null;
+    for (const connection of piece.connections) {
+      target = connection.type === "close" ? piece.start.pointId : connection.toPointId;
+    }
+    return target;
   });
 
   const sketchSegments = $derived.by(() => {
@@ -117,12 +128,43 @@
   });
 
   const pointViews = $derived.by(() =>
-    worldPoints.map((point) => ({
-      ...point,
-      sx: stageW / 2 + (point.x - view.centerX) * scale,
-      sy: stageH / 2 + (point.y - view.centerY) * scale,
-      isStart: point.id === piece?.start.pointId,
-    })),
+    worldPoints.map((point) => {
+      const isStart = point.id === piece?.start.pointId;
+      const isLast = !isStart && point.id === lastTargetPointId;
+      const isSelected = point.id === selectedPointId;
+      const isDragging = point.id === dragging?.pointId;
+      let fill = "#ffffff";
+      let stroke = "#1f6f5c";
+      let textColor = "#17372e";
+      if (isDragging) {
+        fill = "#e11d48";
+        stroke = "#9f1239";
+        textColor = "#9f1239";
+      } else if (isStart) {
+        fill = "#1f6f5c";
+        stroke = "#0f3f34";
+        textColor = "#0f3f34";
+      } else if (isLast) {
+        fill = "#f59e0b";
+        stroke = "#92400e";
+        textColor = "#92400e";
+      } else if (pendingType) {
+        fill = "#bfe3d7";
+        stroke = "#1f6f5c";
+      }
+      return {
+        ...point,
+        sx: stageW / 2 + (point.x - view.centerX) * scale,
+        sy: stageH / 2 + (point.y - view.centerY) * scale,
+        isStart,
+        isLast,
+        isSelected,
+        isDragging,
+        fill,
+        stroke,
+        textColor,
+      };
+    }),
   );
 
   const sketchViews = $derived.by(() =>
@@ -136,7 +178,7 @@
 
   const gridLines = $derived.by(() => {
     const empty = { x: [] as { pos: number; kind: string }[], y: [] as { pos: number; kind: string }[] };
-    if (!snapToGrid || !Number.isFinite(gridStep) || gridStep <= 0 || stageW < 1 || stageH < 1 || scale <= 0) {
+    if (!showGrid || !Number.isFinite(gridStep) || gridStep <= 0 || stageW < 1 || stageH < 1 || scale <= 0) {
       return empty;
     }
     const visibleMinX = view.centerX - stageW / 2 / scale;
@@ -327,6 +369,7 @@
       viewedPieceId = id;
       pendingInitialFit = false;
       pendingRevealPointId = null;
+      selectedPointId = null;
       pendingType = null;
       addPointMode = false;
       panning = null;
@@ -517,6 +560,7 @@
     editPiece((draft) => {
       draft.points = draft.points.filter((item) => item.id !== id);
     });
+    if (selectedPointId === id) selectedPointId = null;
   }
 
   function addPointAt(baseX: number, baseY: number): string | null {
@@ -532,6 +576,7 @@
   function addDefaultPoint(): void {
     const id = addPointAt(0, 0);
     if (id) {
+      selectedPointId = id;
       pendingRevealPointId = id;
       pendingRevealRevision = app.revision;
       app.notify("Point added at the origin. Drag it on the canvas or edit its coordinates.", "info");
@@ -595,14 +640,19 @@
         draft.connections.push(mut.createConnection(type, created.id));
       });
       pendingType = null;
-      if (createdId) app.notify("Point created and connection added.", "info");
+      if (createdId) {
+        selectedPointId = createdId;
+        app.notify("Point created and connection added.", "info");
+      }
       return;
     }
     if (addPointMode) {
       const coords = clientToBase(event.clientX, event.clientY);
-      addPointAt(coords.x, coords.y);
+      const id = addPointAt(coords.x, coords.y);
+      if (id) selectedPointId = id;
       return;
     }
+    selectedPointId = null;
     startPan(event);
   }
 
@@ -610,11 +660,13 @@
     event.stopPropagation();
     if (event.button !== 0) return;
     if (pendingType) {
+      selectedPointId = pointId;
       finishPendingConnection(pointId);
       return;
     }
     const point = worldPoints.find((item) => item.id === pointId);
     if (!point) return;
+    selectedPointId = pointId;
     event.preventDefault();
     const currentScale = scale;
     const halfW = stageW / 2 / currentScale - DRAG_EDGE_INSET / currentScale;
@@ -680,6 +732,60 @@
     releasePointerCapture(event);
     dragging = null;
     app.endCoalesce();
+  }
+
+  function moveSelectedPointBy(dxBase: number, dyBase: number): void {
+    if (!selectedPointId) return;
+    const point = worldPoints.find((item) => item.id === selectedPointId);
+    if (!point) return;
+    const currentScale = scale;
+    const halfW = Math.max(0, stageW / 2 / currentScale - DRAG_EDGE_INSET / currentScale);
+    const halfH = Math.max(0, stageH / 2 / currentScale - DRAG_EDGE_INSET / currentScale);
+    const x = clamp(point.x + dxBase, view.centerX - halfW, view.centerX + halfW);
+    const y = clamp(point.y + dyBase, view.centerY - halfH, view.centerY + halfH);
+    patchPoint(selectedPointId, { x: cleanNumber(roundClean(x, 4)), y: cleanNumber(roundClean(y, 4)) }, "xy");
+  }
+
+  function handleWindowKeyDown(event: KeyboardEvent): void {
+    if (!piece || !selectedPointId || event.defaultPrevented) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const directions: Record<string, [number, number]> = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1],
+    };
+    const direction = directions[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
+    const step = baseStep * (event.ctrlKey || event.metaKey ? 0.1 : 1);
+    moveSelectedPointBy(direction[0] * step, direction[1] * step);
+  }
+
+  function stepExpressionInput(
+    event: KeyboardEvent,
+    rawValue: string,
+    apply: (value: string) => void,
+  ): void {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const text = rawValue.trim();
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(text)) return;
+    const current = Number(text);
+    if (!Number.isFinite(current)) return;
+    event.preventDefault();
+    const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
+    const step = baseStep * (event.ctrlKey || event.metaKey ? 0.1 : 1) * (event.key === "ArrowUp" ? 1 : -1);
+    apply(cleanNumber(roundClean(current + step, 6)));
   }
 
   // ---------------------------------------------------------- connections --
@@ -970,6 +1076,8 @@
   }
 </script>
 
+<svelte:window onkeydown={handleWindowKeyDown} />
+
 <div class="workspace">
   <!-- left: pieces + global variables -->
   <aside class="panel">
@@ -1043,7 +1151,10 @@
         <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in" aria-label="Zoom in">+</button>
         <button class="btn small" onclick={fitPiece} title="Fit the piece into the canvas" aria-label="Fit piece">Fit</button>
       </div>
-      <label class="check small" title="Snap point coordinates to the grid and show the grid">
+      <label class="check small" title="Show the grid (independent of snapping)">
+        <input type="checkbox" bind:checked={showGrid} /> grid
+      </label>
+      <label class="check small" title="Snap point coordinates to the grid">
         <input type="checkbox" bind:checked={snapToGrid} /> snap
       </label>
       <input class="mono" type="number" min="0.0001" step="0.5" style="width:68px" bind:value={gridStep} aria-label="Grid step" title={`Grid step in ${baseUnit}`} />
@@ -1052,7 +1163,7 @@
 
     <div class="canvas-panel plain">
       <div class="svg-stage" bind:this={stageEl} use:measureStage onwheel={handleWheel}>
-        {#if snapToGrid && gridLines.x.length + gridLines.y.length > 0}
+        {#if showGrid && gridLines.x.length + gridLines.y.length > 0}
           <svg class="grid-layer" width={stageW} height={stageH} viewBox={`0 0 ${stageW} ${stageH}`} aria-hidden="true">
             {#each gridLines.x as line (line.pos)}
               <line class={`grid-line ${line.kind}`} x1={line.pos} y1="0" x2={line.pos} y2={stageH} />
@@ -1070,6 +1181,7 @@
           class="overlay"
           class:pointer={addPointMode || pendingType !== null}
           class:panning={panning !== null}
+          class:dragging-point={dragging !== null}
           width={stageW}
           height={stageH}
           viewBox={`0 0 ${stageW} ${stageH}`}
@@ -1090,21 +1202,30 @@
               class="point-handle"
               class:target={pendingType !== null}
               class:start={point.isStart}
+              class:last={point.isLast}
+              class:selected={point.isSelected}
+              class:active={point.isDragging}
               transform={`translate(${point.sx} ${point.sy})`}
               onpointerdown={(event) => handlePointPointerDown(event, point.id)}
             >
               <title>{point.name}: ({point.x.toFixed(2)}, {point.y.toFixed(2)}) {baseUnit}</title>
-              {#if point.isStart}
-                <circle r="10" fill="none" stroke="#1f6f5c" stroke-width="1.5" opacity="0.55" pointer-events="none" />
+              {#if point.isSelected}
+                <circle r="11.5" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-dasharray={point.isDragging ? undefined : "3 2"} pointer-events="none" />
               {/if}
-              <circle r="11" fill="transparent" />
-              <circle r="6.5" fill={pendingType ? "#1f6f5c" : point.isStart ? "#e3f0eb" : "#ffffff"} stroke="#1f6f5c" stroke-width="2.4" />
+              <circle r="12" fill="transparent" />
+              <circle
+                class="point-dot"
+                r={point.isDragging ? 7.6 : 6.5}
+                fill={point.fill}
+                stroke={point.stroke}
+                stroke-width={point.isDragging ? 2.8 : 2.4}
+              />
               <text
                 x="11"
                 y="-9"
                 font-size="13"
-                font-weight="700"
-                fill="#17372e"
+                font-weight={point.isDragging || point.isSelected ? 800 : 700}
+                fill={point.textColor}
                 style="pointer-events:none; user-select:none; paint-order:stroke; stroke:#ffffff; stroke-width:3px; stroke-linejoin:round;"
               >{point.name}</text>
             </g>
@@ -1122,9 +1243,14 @@
         {:else if !validPreview && evaluation.ok}
           <div class="stage-empty">The preview could not be rendered, but points remain editable.</div>
         {/if}
-        {#if evaluation && (!evaluation.ok || evaluation.warnings.length > 0)}
+        {#if app.globalError || (evaluation && (!evaluation.ok || evaluation.warnings.length > 0))}
           <div class="canvas-notices">
-            {#if !evaluation.ok}
+            {#if app.globalError}
+              <div class="error-box">
+                <div class="mono">{app.globalError.path ? `${app.globalError.path}: ` : ""}{app.globalError.message}</div>
+              </div>
+            {/if}
+            {#if evaluation && !evaluation.ok}
               <div class="error-box">
                 <strong>Live preview paused.</strong> The canvas shows the current points and connections as a schematic. Fix the piece to render it again.
                 {#each evaluation.errors as item, index (index)}
@@ -1132,7 +1258,7 @@
                 {/each}
               </div>
             {/if}
-            {#if evaluation.warnings.length > 0}
+            {#if evaluation && evaluation.warnings.length > 0}
               <div class="warning-box">
                 {#each evaluation.warnings as warning, index (index)}
                   <div>{warning}</div>
@@ -1143,7 +1269,7 @@
         {/if}
         {#if piece}
           <div class="stage-note">
-            drag empty canvas (or middle mouse) to pan · wheel to zoom · y grows downward · {#if snapToGrid}grid {gridStep} {baseUnit} · {/if}coordinates in {baseUnit}
+            drag empty canvas (or middle mouse) to pan · wheel to zoom · y grows downward · {#if showGrid}grid {gridStep} {baseUnit} · {/if}arrows move selected point ({baseUnit}) · points: start green, last amber, active red
           </div>
         {/if}
       </div>
@@ -1266,7 +1392,7 @@
               <span class="muted tiny">or use “+ Add point” and click the canvas. Drag handles to move points.</span>
             </div>
             {#each piece.points as point, index (point.id)}
-              <div class="card" class:selected={pendingType !== null}>
+              <div class="card" class:selected={pendingType !== null || selectedPointId === point.id} onclick={() => (selectedPointId = point.id)}>
                 <div class="row wrap">
                   <input
                     class="mono"
@@ -1276,9 +1402,21 @@
                     oninput={(event) => patchPoint(point.id, { name: event.currentTarget.value }, "name")}
                   />
                   <span class="muted">x</span>
-                  <input class="mono grow" aria-label="Point x expression" value={point.x} oninput={(event) => patchPoint(point.id, { x: event.currentTarget.value }, "x")} />
+                  <input
+                    class="mono grow"
+                    aria-label="Point x expression"
+                    value={point.x}
+                    oninput={(event) => patchPoint(point.id, { x: event.currentTarget.value }, "x")}
+                    onkeydown={(event) => stepExpressionInput(event, point.x, (value) => patchPoint(point.id, { x: value }, "x"))}
+                  />
                   <span class="muted">y</span>
-                  <input class="mono grow" aria-label="Point y expression" value={point.y} oninput={(event) => patchPoint(point.id, { y: event.currentTarget.value }, "y")} />
+                  <input
+                    class="mono grow"
+                    aria-label="Point y expression"
+                    value={point.y}
+                    oninput={(event) => patchPoint(point.id, { y: event.currentTarget.value }, "y")}
+                    onkeydown={(event) => stepExpressionInput(event, point.y, (value) => patchPoint(point.id, { y: value }, "y"))}
+                  />
                 </div>
                 <div class="row wrap mt" style="justify-content:space-between">
                   <span class="muted tiny">#{index + 1}{point.name ? ` · ${point.name}` : ""}</span>
@@ -1288,7 +1426,10 @@
                     {/if}
                     <button
                       class="btn small danger"
-                      onclick={() => removePoint(point.id)}
+                      onclick={(event) => {
+                        event.stopPropagation();
+                        removePoint(point.id);
+                      }}
                       disabled={pointIsReferenced(piece, point.id)}
                       title={pointIsReferenced(piece, point.id) ? "Used as start or connection target" : "Remove point"}
                     >Remove</button>

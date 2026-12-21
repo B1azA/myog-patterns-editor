@@ -466,15 +466,20 @@ label.check {
 }
 
 .point-handle {
-  cursor: grab;
+  cursor: move;
 }
 
 .point-handle:active {
-  cursor: grabbing;
+  cursor: move;
 }
 
 .point-handle.target {
   cursor: crosshair;
+}
+
+.svg-stage > svg.overlay.dragging-point,
+.svg-stage > svg.overlay.dragging-point .point-handle {
+  cursor: move;
 }
 
 .svg-stage > svg.overlay {
@@ -496,6 +501,10 @@ label.check {
 
 .svg-stage > svg.overlay.panning {
   cursor: grabbing;
+}
+
+.svg-stage > svg.overlay.dragging-piece {
+  cursor: move;
 }
 
 .stage-empty {
@@ -527,7 +536,8 @@ label.check {
   box-shadow: var(--shadow);
 }
 
-.stage-note {
+.stage-note,
+.stage-help {
   position: absolute;
   left: 10px;
   bottom: 8px;

@@ -2,34 +2,61 @@
   import { app } from "../state/app.svelte";
   import { errorText } from "../engine/client";
   import * as mut from "../project/mutations";
+  import { buildScreenGrid, clampValue } from "../canvas/grid";
   import { formatArea, formatLength, formatPercent, roundClean, unitFactor } from "../units";
   import type { RollEval, RollPlacement, RollPlacementEval, RollState } from "../project/types";
 
+  const ROLL_MARGIN_MM = 15;
+  const ROLL_EXTRA_BOTTOM_MM = 12;
+  const DEFAULT_ROLL_ZOOM = 1.4; // px per millimetre
+  const ROLL_MIN_ZOOM = 0.01;
+  const ROLL_MAX_ZOOM = 60;
+  const ROLL_FIT_MAX_ZOOM = 12;
+  const MIN_VISIBLE_MM = 12;
+
+  let stageEl: HTMLDivElement | undefined = $state();
   let overlaySvg: SVGSVGElement | undefined = $state();
+  let stageW = $state(0);
+  let stageH = $state(0);
+  let view = $state({ centerX: 0, centerY: 0, zoom: DEFAULT_ROLL_ZOOM });
   let rollEvals = $state<Record<string, RollEval>>({});
   let lastValidSvg = $state<Record<string, string>>({});
+  let lastValidSize = $state<Record<string, { widthMm: number; lengthMm: number }>>({});
   let evalFailure = $state<string | null>(null);
   let evalTimer: ReturnType<typeof setTimeout> | null = null;
   let evalSeq = 0;
   let autoBusy = $state(false);
   let exportBusy = $state(false);
   let snapToGrid = $state(true);
+  let showGrid = $state(true);
   let gridStep = $state(1);
-  let drag:
-    | {
-        placementId: string;
-        pointerId: number;
-        startSvgX: number;
-        startSvgY: number;
-        startX: number;
-        startY: number;
-        maxXBase: number;
-        inverse: DOMMatrix;
-      }
-    | null = null;
+  let viewedRollId: string | null = null;
+  let needsFit = true;
+  let fitOnNextEval = false;
 
-  const ROLL_MARGIN_MM = 15;
-  const ROLL_EXTRA_BOTTOM_MM = 12;
+  let panning = $state<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startCenterX: number;
+    startCenterY: number;
+  } | null>(null);
+
+  let drag = $state<{
+    placementId: string;
+    pointerId: number;
+    startWorldX: number;
+    startWorldY: number;
+    startX: number;
+    startY: number;
+    widthMm: number;
+    heightMm: number;
+    visibleMinX: number;
+    visibleMaxX: number;
+    visibleMinY: number;
+    visibleMaxY: number;
+    rollWidthMm: number;
+  } | null>(null);
 
   const roll = $derived(app.activeRoll);
   const baseFactor = $derived(unitFactor(app.project.unit));
@@ -43,11 +70,78 @@
   const rollErrors = $derived(currentEval?.errors ?? []);
   const rollWarnings = $derived(currentEval?.warnings ?? []);
   const visibleSvg = $derived(roll ? (currentEval?.svg ?? lastValidSvg[roll.id] ?? null) : null);
+  const previewSize = $derived.by(() => {
+    if (!roll) return null;
+    if (currentEval?.svg) return { widthMm: currentEval.widthMm, lengthMm: currentEval.lengthMm };
+    return lastValidSize[roll.id] ?? null;
+  });
   const stalePreview = $derived(!!visibleSvg && !!currentEval && !currentEval.svg);
   const canExport = $derived(!!roll && !!currentEval && !currentEval.empty && currentEval.valid && rollErrors.length === 0 && !exportBusy);
-  const pageWidthMm = $derived(currentEval ? currentEval.widthMm + 2 * ROLL_MARGIN_MM : 0);
-  const pageHeightMm = $derived(currentEval ? Math.max(currentEval.lengthMm, 1) + 2 * ROLL_MARGIN_MM + ROLL_EXTRA_BOTTOM_MM : 0);
-  const hasOverlay = $derived(!!currentEval && currentEval.widthMm > 0 && currentEval.placements.length > 0);
+
+  const gridLines = $derived(
+    buildScreenGrid({
+      show: showGrid,
+      step: gridStep * baseFactor,
+      zoom: view.zoom,
+      centerX: view.centerX,
+      centerY: view.centerY,
+      stageW,
+      stageH,
+    }),
+  );
+
+  const previewWorldStyle = $derived.by(() => {
+    const size = previewSize;
+    if (!visibleSvg || !size) return "";
+    const pageW = size.widthMm + 2 * ROLL_MARGIN_MM;
+    const pageH = Math.max(size.lengthMm, 1) + 2 * ROLL_MARGIN_MM + ROLL_EXTRA_BOTTOM_MM;
+    const left = stageW / 2 + (-ROLL_MARGIN_MM - view.centerX) * view.zoom;
+    const top = stageH / 2 + (-ROLL_MARGIN_MM - view.centerY) * view.zoom;
+    return `left:${left}px;top:${top}px;width:${pageW * view.zoom}px;height:${pageH * view.zoom}px;`;
+  });
+
+  const placementViews = $derived.by(() =>
+    (currentEval?.placements ?? []).map((placement) => ({
+      ...placement,
+      sx: worldToScreenX(placement.lowMm[0]),
+      sy: worldToScreenY(placement.lowMm[1]),
+      sw: placement.widthMm * view.zoom,
+      sh: placement.heightMm * view.zoom,
+    })),
+  );
+
+  const rollRect = $derived.by(() => {
+    if (!roll) return null;
+    const widthMm = currentEval?.widthMm ?? roll.width * baseFactor;
+    const lengthMm = Math.max(currentEval?.lengthMm ?? 0, 1);
+    return {
+      sx: worldToScreenX(0),
+      sy: worldToScreenY(0),
+      sw: widthMm * view.zoom,
+      sh: lengthMm * view.zoom,
+    };
+  });
+
+  $effect(() => {
+    const id = app.ui.selectedRollId;
+    if (id !== viewedRollId) {
+      viewedRollId = id;
+      needsFit = true;
+      fitOnNextEval = false;
+      panning = null;
+      drag = null;
+    }
+  });
+
+  $effect(() => {
+    const active = roll;
+    const data = currentEval;
+    if (!active || !data || stageW < 2 || stageH < 2) return;
+    if (!needsFit && !fitOnNextEval) return;
+    fitRoll(data.widthMm, Math.max(data.lengthMm, 1));
+    needsFit = false;
+    fitOnNextEval = false;
+  });
 
   const overlaps = $derived.by(() => {
     const list = currentEval?.placements ?? [];
@@ -119,12 +213,17 @@
         evalFailure = null;
         const next: Record<string, RollEval> = {};
         const nextSvg: Record<string, string> = { ...lastValidSvg };
+        const nextSize: Record<string, { widthMm: number; lengthMm: number }> = { ...lastValidSize };
         for (const result of results) {
           next[result.rollId] = result;
-          if (result.svg) nextSvg[result.rollId] = result.svg;
+          if (result.svg) {
+            nextSvg[result.rollId] = result.svg;
+            nextSize[result.rollId] = { widthMm: result.widthMm, lengthMm: result.lengthMm };
+          }
         }
         rollEvals = next;
         lastValidSvg = nextSvg;
+        lastValidSize = nextSize;
       } catch (error) {
         if (seq !== evalSeq) return;
         evalFailure = errorText(error);
@@ -168,6 +267,9 @@
     const copy = { ...lastValidSvg };
     delete copy[id];
     lastValidSvg = copy;
+    const sizes = { ...lastValidSize };
+    delete sizes[id];
+    lastValidSize = sizes;
   }
 
   function patchRoll(patch: Partial<RollState>, key: string, raw = false): void {
@@ -226,6 +328,7 @@
       y = Math.max(0, maxBottom / baseFactor + gridStep * 2);
     }
     const placement = mut.createPlacement(piece.id, 0, roundClean(y, 4));
+    fitOnNextEval = true;
     app.edit((draft) => {
       const target = draft.rolls.find((item) => item.id === roll.id);
       if (target) target.placements.push(placement);
@@ -241,6 +344,7 @@
       y = Math.max(0, maxBottom / baseFactor + gridStep * 2);
     }
     const placement = mut.createPlacement(pieceId, 0, roundClean(y, 4));
+    fitOnNextEval = true;
     app.edit((draft) => {
       const target = draft.rolls.find((item) => item.id === roll.id);
       if (target) target.placements.push(placement);
@@ -311,6 +415,7 @@
         placement.mirror = item.mirror;
         return placement;
       });
+      fitOnNextEval = true;
       app.edit((draft) => {
         const target = draft.rolls.find((item) => item.id === active.id);
         if (target) target.placements = created;
@@ -347,12 +452,132 @@
 
   // -------------------------------------------------------------- canvas ----
 
-  function clientToSvg(clientX: number, clientY: number): { x: number; y: number } {
-    if (!overlaySvg) return { x: 0, y: 0 };
-    const matrix = overlaySvg.getScreenCTM();
-    if (!matrix) return { x: 0, y: 0 };
-    const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
-    return { x: point.x, y: point.y };
+  function measureStage(node: HTMLElement) {
+    const update = () => {
+      stageW = Math.max(1, node.clientWidth);
+      stageH = Math.max(1, node.clientHeight);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return {
+      destroy() {
+        observer.disconnect();
+      },
+    };
+  }
+
+  function worldToScreenX(xMm: number): number {
+    return stageW / 2 + (xMm - view.centerX) * view.zoom;
+  }
+
+  function worldToScreenY(yMm: number): number {
+    return stageH / 2 + (yMm - view.centerY) * view.zoom;
+  }
+
+  function clientToLocal(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = stageEl?.getBoundingClientRect();
+    return { x: clientX - (rect?.left ?? 0), y: clientY - (rect?.top ?? 0) };
+  }
+
+  function localToWorldMm(localX: number, localY: number): { x: number; y: number } {
+    return {
+      x: view.centerX + (localX - stageW / 2) / view.zoom,
+      y: view.centerY + (localY - stageH / 2) / view.zoom,
+    };
+  }
+
+  function currentVisibleWorld(): { minX: number; maxX: number; minY: number; maxY: number } {
+    const halfW = stageW / 2 / view.zoom;
+    const halfH = stageH / 2 / view.zoom;
+    return {
+      minX: view.centerX - halfW,
+      maxX: view.centerX + halfW,
+      minY: view.centerY - halfH,
+      maxY: view.centerY + halfH,
+    };
+  }
+
+  function fitRoll(widthMm: number, lengthMm: number): void {
+    if (stageW < 2 || stageH < 2) return;
+    const padding = 64;
+    const availableW = Math.max(80, stageW - 2 * padding);
+    const availableH = Math.max(80, stageH - 2 * padding);
+    const zoom = Math.min(
+      availableW / Math.max(widthMm, 1),
+      availableH / Math.max(lengthMm, 1),
+      ROLL_FIT_MAX_ZOOM,
+    );
+    view = {
+      centerX: widthMm / 2,
+      centerY: lengthMm / 2,
+      zoom: clampValue(zoom, ROLL_MIN_ZOOM, ROLL_MAX_ZOOM),
+    };
+  }
+
+  function zoomBy(factor: number): void {
+    const next = clampValue(view.zoom * factor, ROLL_MIN_ZOOM, ROLL_MAX_ZOOM);
+    view = { ...view, zoom: next };
+  }
+
+  function handleWheel(event: WheelEvent): void {
+    if (drag || panning) return;
+    event.preventDefault();
+    if (!stageEl) return;
+    const local = clientToLocal(event.clientX, event.clientY);
+    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+    const factor = Math.exp(-delta * 0.0015);
+    const nextZoom = clampValue(view.zoom * factor, ROLL_MIN_ZOOM, ROLL_MAX_ZOOM);
+    if (Math.abs(nextZoom - view.zoom) < 1e-12) return;
+    const world = localToWorldMm(local.x, local.y);
+    view = {
+      zoom: nextZoom,
+      centerX: world.x - (local.x - stageW / 2) / nextZoom,
+      centerY: world.y - (local.y - stageH / 2) / nextZoom,
+    };
+  }
+
+  function clampFabricLowMm(
+    lowMm: number,
+    sizeMm: number,
+    viewMin: number,
+    viewMax: number,
+    maxMm: number,
+  ): number {
+    if (Number.isFinite(maxMm) && maxMm - sizeMm < -1e-6) return 0;
+    const visible = viewMax - viewMin;
+    let lower: number;
+    let upper: number;
+    if (sizeMm <= visible - 1e-6) {
+      lower = viewMin;
+      upper = viewMax - sizeMm;
+    } else {
+      lower = viewMin - sizeMm + MIN_VISIBLE_MM;
+      upper = viewMax - MIN_VISIBLE_MM;
+    }
+    lower = Math.max(lower, 0);
+    upper = Math.min(upper, maxMm - sizeMm);
+    if (upper < lower) {
+      // The visible window does not cover the allowed roll interval.
+      return clampValue(lowMm, 0, maxMm - sizeMm);
+    }
+    return clampValue(lowMm, lower, upper);
+  }
+
+  function startPan(event: PointerEvent): void {
+    event.preventDefault();
+    panning = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startCenterX: view.centerX,
+      startCenterY: view.centerY,
+    };
+    overlaySvg?.setPointerCapture?.(event.pointerId);
+  }
+
+  function handleBackgroundPointerDown(event: PointerEvent): void {
+    if (event.button === 0 || event.button === 1) startPan(event);
   }
 
   function startMove(event: PointerEvent, placementId: string, info: RollPlacementEval): void {
@@ -362,50 +587,154 @@
     const active = app.activeRoll;
     const placement = active?.placements.find((item) => item.id === placementId);
     if (!active || !placement) return;
-    const matrix = overlaySvg?.getScreenCTM();
-    if (!matrix) return;
     event.preventDefault();
-    const inverse = matrix.inverse();
-    const local = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse);
-    const widthBase = info.widthMm / baseFactor;
+    const local = clientToLocal(event.clientX, event.clientY);
+    const world = localToWorldMm(local.x, local.y);
+    const visible = currentVisibleWorld();
     drag = {
       placementId,
       pointerId: event.pointerId,
-      startSvgX: local.x,
-      startSvgY: local.y,
+      startWorldX: world.x,
+      startWorldY: world.y,
       startX: placement.x,
       startY: placement.y,
-      maxXBase: Math.max(0, active.width - widthBase),
-      inverse,
+      widthMm: info.widthMm,
+      heightMm: info.heightMm,
+      visibleMinX: visible.minX,
+      visibleMaxX: visible.maxX,
+      visibleMinY: visible.minY,
+      visibleMaxY: visible.maxY,
+      rollWidthMm: active.width * baseFactor,
     };
     overlaySvg?.setPointerCapture?.(event.pointerId);
   }
 
   function handlePointerMove(event: PointerEvent): void {
+    if (panning && panning.pointerId === event.pointerId) {
+      view = {
+        ...view,
+        centerX: panning.startCenterX - (event.clientX - panning.startClientX) / view.zoom,
+        centerY: panning.startCenterY - (event.clientY - panning.startClientY) / view.zoom,
+      };
+      return;
+    }
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const local = new DOMPoint(event.clientX, event.clientY).matrixTransform(drag.inverse);
-    let x = drag.startX + (local.x - drag.startSvgX) / baseFactor;
-    let y = drag.startY + (local.y - drag.startSvgY) / baseFactor;
+    const local = clientToLocal(event.clientX, event.clientY);
+    const world = localToWorldMm(local.x, local.y);
+    let x = drag.startX + (world.x - drag.startWorldX) / baseFactor;
+    let y = drag.startY + (world.y - drag.startWorldY) / baseFactor;
     if (snapToGrid && gridStep > 0) {
       x = Math.round(x / gridStep) * gridStep;
       y = Math.round(y / gridStep) * gridStep;
     }
-    x = Math.min(Math.max(0, x), drag.maxXBase);
-    y = Math.max(0, y);
-    patchPlacement(drag.placementId, { x: roundClean(x, 4), y: roundClean(y, 4) }, "move-drag");
+    // Keep the piece inside both the roll width and the visible canvas.
+    const lowX = clampFabricLowMm(
+      x * baseFactor,
+      drag.widthMm,
+      drag.visibleMinX,
+      drag.visibleMaxX,
+      drag.rollWidthMm,
+    );
+    const lowY = clampFabricLowMm(
+      y * baseFactor,
+      drag.heightMm,
+      drag.visibleMinY,
+      drag.visibleMaxY,
+      Number.POSITIVE_INFINITY,
+    );
+    x = roundClean(lowX / baseFactor, 4);
+    y = roundClean(lowY / baseFactor, 4);
+    patchPlacement(drag.placementId, { x, y }, "move-drag");
   }
 
-  function handlePointerUp(event: PointerEvent): void {
-    if (!drag || drag.pointerId !== event.pointerId) return;
+  function releasePointerCapture(event: PointerEvent): void {
     try {
       overlaySvg?.releasePointerCapture?.(event.pointerId);
     } catch {
       // Ignore already released capture.
     }
+  }
+
+  function handlePointerUp(event: PointerEvent): void {
+    if (panning && panning.pointerId === event.pointerId) {
+      releasePointerCapture(event);
+      panning = null;
+      return;
+    }
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    releasePointerCapture(event);
     drag = null;
     app.endCoalesce();
   }
+
+  function moveSelectedPlacementBy(dxBase: number, dyBase: number): void {
+    const active = roll;
+    const placement = selectedPlacement;
+    const info = evaluationForSelected;
+    if (!active || !placement || !info) return;
+    const visible = currentVisibleWorld();
+    const lowX = clampFabricLowMm(
+      placement.x * baseFactor + dxBase * baseFactor,
+      info.widthMm,
+      visible.minX,
+      visible.maxX,
+      active.width * baseFactor,
+    );
+    const lowY = clampFabricLowMm(
+      placement.y * baseFactor + dyBase * baseFactor,
+      info.heightMm,
+      visible.minY,
+      visible.maxY,
+      Number.POSITIVE_INFINITY,
+    );
+    patchPlacement(
+      placement.id,
+      { x: roundClean(lowX / baseFactor, 4), y: roundClean(lowY / baseFactor, 4) },
+      "arrow-move",
+    );
+  }
+
+  function handleWindowKeyDown(event: KeyboardEvent): void {
+    if (!selectedPlacement || event.defaultPrevented) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const directions: Record<string, [number, number]> = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1],
+    };
+    const direction = directions[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
+    const step = baseStep * (event.ctrlKey || event.metaKey ? 0.1 : 1);
+    moveSelectedPlacementBy(direction[0] * step, direction[1] * step);
+  }
+
+  function stepNumberField(
+    event: KeyboardEvent,
+    current: number,
+    apply: (value: number) => void,
+  ): void {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
+    const delta =
+      baseStep * (event.ctrlKey || event.metaKey ? 0.1 : 1) * (event.key === "ArrowUp" ? 1 : -1);
+    apply(roundClean(current + delta, 6));
+  }
 </script>
+
+<svelte:window onkeydown={handleWindowKeyDown} />
 
 <div class="workspace">
   <!-- left: rolls + settings -->
@@ -510,66 +839,92 @@
   <!-- center: roll preview -->
   <section class="center-col">
     <div class="toolbar-row">
-      <span class="small muted">Drag pieces to move them across and along the roll. X is clamped to the roll width; edit rotation and Y numerically on the right.</span>
+      <span class="small muted">Drag pieces to move them. X is clamped to the roll and visible canvas; edit rotation and Y numerically on the right.</span>
       <span class="spacer"></span>
-      <label class="check small"><input type="checkbox" bind:checked={snapToGrid} /> grid snap</label>
+      <div class="row" role="group" aria-label="Canvas zoom">
+        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out" aria-label="Zoom out">−</button>
+        <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in" aria-label="Zoom in">+</button>
+        <button class="btn small" onclick={() => currentEval && fitRoll(currentEval.widthMm, Math.max(currentEval.lengthMm, 1))} title="Fit the roll into the canvas" aria-label="Fit roll">Fit</button>
+      </div>
+      <label class="check small" title="Show the grid (independent of snapping)">
+        <input type="checkbox" bind:checked={showGrid} /> grid
+      </label>
+      <label class="check small" title="Snap coordinates to the grid">
+        <input type="checkbox" bind:checked={snapToGrid} /> snap
+      </label>
       <input class="mono" type="number" min="0.0001" step="0.5" style="width:68px" bind:value={gridStep} aria-label="Grid step" title={`Grid step in ${baseUnit}`} />
       <span class="muted small">{baseUnit}</span>
     </div>
-    <div class="canvas-panel">
-      <div class="svg-stage">
-        {#if visibleSvg}
-          <div class="svg-preview-layer" class:stale={stalePreview}>{@html visibleSvg}</div>
+    <div class="canvas-panel plain">
+      <div class="svg-stage" bind:this={stageEl} use:measureStage onwheel={handleWheel}>
+        {#if showGrid && gridLines.x.length + gridLines.y.length > 0}
+          <svg class="grid-layer" width={stageW} height={stageH} viewBox={`0 0 ${stageW} ${stageH}`} aria-hidden="true">
+            {#each gridLines.x as line (line.pos)}
+              <line class={`grid-line ${line.kind}`} x1={line.pos} y1="0" x2={line.pos} y2={stageH} />
+            {/each}
+            {#each gridLines.y as line (line.pos)}
+              <line class={`grid-line ${line.kind}`} x1="0" y1={line.pos} x2={stageW} y2={line.pos} />
+            {/each}
+          </svg>
         {/if}
-        {#if hasOverlay && currentEval}
-          <svg
-            bind:this={overlaySvg}
-            class="overlay"
-            viewBox={`0 0 ${pageWidthMm} ${pageHeightMm}`}
-            onpointermove={handlePointerMove}
-            onpointerup={handlePointerUp}
-            onpointercancel={handlePointerUp}
-          >
-            <rect x="0" y="0" width={pageWidthMm} height={pageHeightMm} fill="transparent" onpointerdown={() => app.selectPlacement(null)} />
+        {#if visibleSvg && previewSize}
+          <div class="svg-preview-layer world" class:stale={stalePreview} style={previewWorldStyle}>{@html visibleSvg}</div>
+        {/if}
+        <svg
+          bind:this={overlaySvg}
+          class="overlay"
+          class:panning={panning !== null}
+          class:dragging-piece={drag !== null}
+          width={stageW}
+          height={stageH}
+          viewBox={`0 0 ${stageW} ${stageH}`}
+          onpointermove={handlePointerMove}
+          onpointerup={handlePointerUp}
+          onpointercancel={handlePointerUp}
+        >
+          <rect x="0" y="0" width={stageW} height={stageH} fill="transparent" onpointerdown={handleBackgroundPointerDown} />
+          {#if rollRect}
             <rect
-              x={ROLL_MARGIN_MM}
-              y={ROLL_MARGIN_MM}
-              width={currentEval.widthMm}
-              height={Math.max(currentEval.lengthMm, 1)}
+              x={rollRect.sx}
+              y={rollRect.sy}
+              width={rollRect.sw}
+              height={rollRect.sh}
               fill="rgba(31,111,92,0.035)"
               stroke="#98a59f"
-              stroke-width="0.35"
-              stroke-dasharray="3,2"
+              stroke-width="1.1"
+              stroke-dasharray="5,4"
               pointer-events="none"
             />
-            {#each currentEval.placements as placement (placement.id)}
-              {@const selected = placement.id === app.ui.selectedPlacementId}
-              {@const grainLocked = roll?.lockGrainline && placement.grainline !== null && Math.abs((((placement.rotation + 180) % 180) + 180) % 180) > 1e-6}
+          {/if}
+          {#each placementViews as placement (placement.id)}
+            {@const selected = placement.id === app.ui.selectedPlacementId}
+            {@const grainLocked = roll?.lockGrainline && placement.grainline !== null && Math.abs((((placement.rotation + 180) % 180) + 180) % 180) > 1e-6}
+            <g>
               <rect
-                x={ROLL_MARGIN_MM + placement.lowMm[0]}
-                y={ROLL_MARGIN_MM + placement.lowMm[1]}
-                width={placement.widthMm}
-                height={placement.heightMm}
+                x={placement.sx}
+                y={placement.sy}
+                width={placement.sw}
+                height={placement.sh}
                 fill={selected ? "rgba(31,111,92,0.12)" : grainLocked ? "rgba(217,119,6,0.08)" : "transparent"}
                 stroke={selected ? "#1f6f5c" : grainLocked ? "#b45309" : "#7b8a83"}
-                stroke-width={selected ? 0.9 : 0.4}
-                stroke-dasharray={selected ? undefined : "2,2"}
+                stroke-width={selected ? 1.8 : 1.1}
+                stroke-dasharray={selected ? undefined : "5,4"}
                 style="cursor:move"
                 onpointerdown={(event) => startMove(event, placement.id, placement)}
               />
               {#if selected}
                 <text
-                  x={ROLL_MARGIN_MM + placement.lowMm[0]}
-                  y={ROLL_MARGIN_MM + placement.lowMm[1] - 3}
-                  font-size="3.6"
+                  x={placement.sx}
+                  y={placement.sy - 8}
+                  font-size="12.5"
                   font-weight="650"
                   fill="#165344"
                   pointer-events="none"
                 >{labelForPiece(placement.pieceId)}</text>
               {/if}
-            {/each}
-          </svg>
-        {/if}
+            </g>
+          {/each}
+        </svg>
         {#if app.project.rolls.length === 0}
           <div class="stage-empty"><strong>No fabric rolls.</strong><br />Add a roll from the left panel to lay out pieces and estimate fabric consumption.</div>
         {:else if roll && !currentEval}
@@ -582,8 +937,13 @@
         {:else if roll && currentEval && currentEval.empty && rollErrors.length > 0}
           <div class="stage-empty">The roll cannot be previewed until the errors in the right panel are fixed.</div>
         {/if}
+        {#if roll && currentEval}
+          <div class="stage-help">
+            drag empty canvas (or middle mouse) to pan · wheel to zoom · {#if showGrid}grid {gridStep} {baseUnit} · {/if}arrows move selected piece ({baseUnit})
+          </div>
+        {/if}
         {#if stalePreview}
-          <div class="stage-note" style="left:auto; right:10px">stale preview — fix roll errors</div>
+          <div class="stage-note" style="left:auto; right:10px; bottom:30px">stale preview — fix roll errors</div>
         {/if}
       </div>
     </div>
@@ -695,11 +1055,27 @@
                 <div class="grid2">
                   <div class="field">
                     <label>X across width ({baseUnit})</label>
-                    <input class="mono" type="number" min="0" step="0.1" value={placement.x} oninput={(event) => setPlacementNumber(placement.id, "x", event.currentTarget.value)} />
+                    <input
+                      class="mono"
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={placement.x}
+                      oninput={(event) => setPlacementNumber(placement.id, "x", event.currentTarget.value)}
+                      onkeydown={(event) => stepNumberField(event, placement.x, (value) => setPlacementNumber(placement.id, "x", String(value)))}
+                    />
                   </div>
                   <div class="field">
                     <label>Y along length ({baseUnit})</label>
-                    <input class="mono" type="number" min="0" step="0.1" value={placement.y} oninput={(event) => setPlacementNumber(placement.id, "y", event.currentTarget.value)} />
+                    <input
+                      class="mono"
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={placement.y}
+                      oninput={(event) => setPlacementNumber(placement.id, "y", event.currentTarget.value)}
+                      onkeydown={(event) => stepNumberField(event, placement.y, (value) => setPlacementNumber(placement.id, "y", String(value)))}
+                    />
                   </div>
                 </div>
                 <div class="grid2 mt">

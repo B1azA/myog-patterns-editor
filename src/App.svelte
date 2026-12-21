@@ -170,12 +170,6 @@
     </button>
   </nav>
 
-  {#if app.globalError}
-    <div class="error-box" style="margin: 8px 10px 0">
-      {app.globalError.path ? `${app.globalError.path}: ` : ""}{app.globalError.message}
-    </div>
-  {/if}
-
   <main class="app-main">
     {#if activeTab === "piece"}
       <PieceTab />

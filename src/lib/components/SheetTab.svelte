@@ -2,6 +2,7 @@
   import { app } from "../state/app.svelte";
   import { errorText } from "../engine/client";
   import * as mut from "../project/mutations";
+  import { buildScreenGrid, clampValue } from "../canvas/grid";
   import { formatArea, formatLength, formatPercent, roundClean, unitFactor } from "../units";
   import type {
     EvalError,
@@ -13,6 +14,11 @@
   } from "../project/types";
 
   const PAPER_SIZES = ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "Letter", "Legal", "Tabloid", "Ledger", "Executive"];
+  const DEFAULT_SHEET_ZOOM = 2.4; // px per millimetre on an empty sheet
+  const SHEET_MIN_ZOOM = 0.02;
+  const SHEET_MAX_ZOOM = 60;
+  const SHEET_FIT_MAX_ZOOM = 12;
+  const MIN_VISIBLE_MM = 12;
 
   function portal(node: HTMLElement) {
     document.body.appendChild(node);
@@ -23,10 +29,15 @@
     };
   }
 
+  let stageEl: HTMLDivElement | undefined = $state();
   let overlaySvg: SVGSVGElement | undefined = $state();
+  let stageW = $state(0);
+  let stageH = $state(0);
+  let view = $state({ centerX: 0, centerY: 0, zoom: DEFAULT_SHEET_ZOOM });
   let evalData = $state<SheetEval | null>(null);
   let evalFailure = $state<string | null>(null);
   let lastValidSvg = $state<string | null>(null);
+  let lastValidSize = $state<{ widthMm: number; heightMm: number } | null>(null);
   let evalTimer: ReturnType<typeof setTimeout> | null = null;
   let evalSeq = 0;
   let exporting = $state<string | null>(null);
@@ -34,24 +45,40 @@
   let tiledBusy = $state(false);
 
   let snapToGrid = $state(true);
+  let showGrid = $state(true);
   let gridStep = $state(1);
   let guides = $state<{ x: number | null; y: number | null }>({ x: null, y: null });
-  let drag:
-    | {
-        mode: "move" | "rotate";
-        instanceId: string;
-        pointerId: number;
-        startSvgX: number;
-        startSvgY: number;
-        startX: number;
-        startY: number;
-        widthBase: number;
-        heightBase: number;
-        centerX: number;
-        centerY: number;
-        inverse: DOMMatrix;
-      }
-    | null = null;
+  let needsFit = true;
+  let fitOnNextEval = false;
+
+  let panning = $state<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startCenterX: number;
+    startCenterY: number;
+  } | null>(null);
+
+  let drag = $state<{
+    mode: "move" | "rotate";
+    instanceId: string;
+    pointerId: number;
+    startWorldX: number;
+    startWorldY: number;
+    startX: number;
+    startY: number;
+    widthBase: number;
+    heightBase: number;
+    widthMm: number;
+    heightMm: number;
+    marginMm: number;
+    visibleMinX: number;
+    visibleMaxX: number;
+    visibleMinY: number;
+    visibleMaxY: number;
+    centerScreenX: number;
+    centerScreenY: number;
+  } | null>(null);
 
   const sheet = $derived(app.project.sheet);
   const instances = $derived(sheet.instances);
@@ -81,8 +108,51 @@
     return warnings;
   });
   const visibleSvg = $derived(evalData?.svg ?? lastValidSvg ?? null);
-  const showOverlay = $derived(!!evalData && !evalData.empty && evalData.svg !== null);
+  const previewSize = $derived(
+    evalData?.svg ? { widthMm: evalData.widthMm, heightMm: evalData.heightMm } : lastValidSize,
+  );
   const showStale = $derived(!!visibleSvg && (!evalData || evalData.svg === null));
+
+  const gridLines = $derived(
+    buildScreenGrid({
+      show: showGrid,
+      step: gridStep * baseFactor,
+      zoom: view.zoom,
+      centerX: view.centerX,
+      centerY: view.centerY,
+      stageW,
+      stageH,
+    }),
+  );
+
+  const previewWorldStyle = $derived.by(() => {
+    const size = previewSize;
+    if (!visibleSvg || !size) return "";
+    const left = stageW / 2 - view.centerX * view.zoom;
+    const top = stageH / 2 - view.centerY * view.zoom;
+    return `left:${left}px;top:${top}px;width:${size.widthMm * view.zoom}px;height:${size.heightMm * view.zoom}px;`;
+  });
+
+  const placementViews = $derived.by(() =>
+    (evalData?.placements ?? []).map((placement) => ({
+      ...placement,
+      sx: worldToScreenX(placement.lowMm[0]),
+      sy: worldToScreenY(placement.lowMm[1]),
+      sw: placement.widthMm * view.zoom,
+      sh: placement.heightMm * view.zoom,
+      centerSx: worldToScreenX((placement.lowMm[0] + placement.highMm[0]) / 2),
+      topSy: worldToScreenY(placement.lowMm[1]),
+    })),
+  );
+
+  $effect(() => {
+    const data = evalData;
+    if (!data || data.empty || stageW < 2 || stageH < 2) return;
+    if (!needsFit && !fitOnNextEval) return;
+    fitSheet(data.widthMm, data.heightMm);
+    needsFit = false;
+    fitOnNextEval = false;
+  });
 
   // --------------------------------------------------------- evaluation ----
 
@@ -100,7 +170,12 @@
         if (seq !== evalSeq) return;
         evalFailure = null;
         evalData = result;
-        if (result.svg) lastValidSvg = result.svg;
+        if (result.svg) {
+          lastValidSvg = result.svg;
+          lastValidSize = { widthMm: result.widthMm, heightMm: result.heightMm };
+        } else if (result.empty) {
+          needsFit = true;
+        }
       } catch (error) {
         if (seq !== evalSeq) return;
         evalFailure = errorText(error);
@@ -137,6 +212,7 @@
       y = Math.max(0, (maxBottom - evalData.marginMm) / baseFactor + gridStep * 2);
     }
     const instance = mut.createSheetInstance(piece.id, 0, roundClean(y, 4));
+    fitOnNextEval = true;
     app.edit((draft) => {
       draft.sheet.instances.push(instance);
     });
@@ -153,6 +229,7 @@
       y = Math.max(0, (maxBottom - evalData.marginMm) / baseFactor + gridStep * 2);
     }
     const instance = mut.createSheetInstance(pieceId, 0, roundClean(y, 4));
+    fitOnNextEval = true;
     app.edit((draft) => {
       draft.sheet.instances.push(instance);
     });
@@ -165,6 +242,7 @@
     copy.id = mut.createSheetInstance(copy.pieceId, 0, 0).id;
     copy.x = roundClean(copy.x + gridStep * 2, 4);
     copy.y = roundClean(copy.y + gridStep * 2, 4);
+    fitOnNextEval = true;
     app.edit((draft) => {
       draft.sheet.instances.push(copy);
     });
@@ -244,12 +322,116 @@
 
   // -------------------------------------------------------------- canvas ----
 
-  function clientToSvg(clientX: number, clientY: number): { x: number; y: number } {
-    if (!overlaySvg) return { x: 0, y: 0 };
-    const matrix = overlaySvg.getScreenCTM();
-    if (!matrix) return { x: 0, y: 0 };
-    const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
-    return { x: point.x, y: point.y };
+  function measureStage(node: HTMLElement) {
+    const update = () => {
+      stageW = Math.max(1, node.clientWidth);
+      stageH = Math.max(1, node.clientHeight);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return {
+      destroy() {
+        observer.disconnect();
+      },
+    };
+  }
+
+  function worldToScreenX(xMm: number): number {
+    return stageW / 2 + (xMm - view.centerX) * view.zoom;
+  }
+
+  function worldToScreenY(yMm: number): number {
+    return stageH / 2 + (yMm - view.centerY) * view.zoom;
+  }
+
+  function clientToLocal(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = stageEl?.getBoundingClientRect();
+    return { x: clientX - (rect?.left ?? 0), y: clientY - (rect?.top ?? 0) };
+  }
+
+  function localToWorldMm(localX: number, localY: number): { x: number; y: number } {
+    return {
+      x: view.centerX + (localX - stageW / 2) / view.zoom,
+      y: view.centerY + (localY - stageH / 2) / view.zoom,
+    };
+  }
+
+  function currentVisibleWorld(): { minX: number; maxX: number; minY: number; maxY: number } {
+    const halfW = stageW / 2 / view.zoom;
+    const halfH = stageH / 2 / view.zoom;
+    return {
+      minX: view.centerX - halfW,
+      maxX: view.centerX + halfW,
+      minY: view.centerY - halfH,
+      maxY: view.centerY + halfH,
+    };
+  }
+
+  function fitSheet(widthMm: number, heightMm: number): void {
+    if (stageW < 2 || stageH < 2) return;
+    const padding = 64;
+    const availableW = Math.max(80, stageW - 2 * padding);
+    const availableH = Math.max(80, stageH - 2 * padding);
+    const zoom = Math.min(availableW / Math.max(widthMm, 1), availableH / Math.max(heightMm, 1), SHEET_FIT_MAX_ZOOM);
+    view = {
+      centerX: widthMm / 2,
+      centerY: heightMm / 2,
+      zoom: clampValue(zoom, SHEET_MIN_ZOOM, SHEET_MAX_ZOOM),
+    };
+  }
+
+  function zoomBy(factor: number): void {
+    const next = clampValue(view.zoom * factor, SHEET_MIN_ZOOM, SHEET_MAX_ZOOM);
+    view = { ...view, zoom: next };
+  }
+
+  function handleWheel(event: WheelEvent): void {
+    if (drag || panning) return;
+    event.preventDefault();
+    if (!stageEl) return;
+    const local = clientToLocal(event.clientX, event.clientY);
+    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+    const factor = Math.exp(-delta * 0.0015);
+    const nextZoom = clampValue(view.zoom * factor, SHEET_MIN_ZOOM, SHEET_MAX_ZOOM);
+    if (Math.abs(nextZoom - view.zoom) < 1e-12) return;
+    const world = localToWorldMm(local.x, local.y);
+    view = {
+      zoom: nextZoom,
+      centerX: world.x - (local.x - stageW / 2) / nextZoom,
+      centerY: world.y - (local.y - stageH / 2) / nextZoom,
+    };
+  }
+
+  function clampPlacementLowMm(lowMm: number, sizeMm: number, viewMin: number, viewMax: number, marginMm: number): number {
+    const visible = viewMax - viewMin;
+    let lower: number;
+    let upper: number;
+    if (sizeMm <= visible - 1e-6) {
+      lower = Math.max(viewMin, marginMm);
+      upper = viewMax - sizeMm;
+    } else {
+      lower = Math.max(viewMin - sizeMm + MIN_VISIBLE_MM, marginMm);
+      upper = viewMax - MIN_VISIBLE_MM;
+    }
+    if (upper < lower) upper = lower;
+    return clampValue(lowMm, lower, upper);
+  }
+
+  function startPan(event: PointerEvent): void {
+    event.preventDefault();
+    panning = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startCenterX: view.centerX,
+      startCenterY: view.centerY,
+    };
+    overlaySvg?.setPointerCapture?.(event.pointerId);
+  }
+
+  function handleBackgroundPointerDown(event: PointerEvent): void {
+    if (event.button === 0 || event.button === 1) startPan(event);
   }
 
   function contentBox(placement: SheetPlacementEval): { x0: number; y0: number; x1: number; y1: number } {
@@ -269,24 +451,30 @@
     const placement = evalData?.placements.find((item) => item.instanceId === instanceId);
     const instance = instances.find((item) => item.id === instanceId);
     if (!placement || !instance) return;
-    const matrix = overlaySvg?.getScreenCTM();
-    if (!matrix) return;
     event.preventDefault();
-    const inverse = matrix.inverse();
-    const local = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse);
+    const local = clientToLocal(event.clientX, event.clientY);
+    const world = localToWorldMm(local.x, local.y);
+    const visible = currentVisibleWorld();
+    const margin = evalData?.marginMm ?? 0;
     drag = {
       mode: "move",
       instanceId,
       pointerId: event.pointerId,
-      startSvgX: local.x,
-      startSvgY: local.y,
+      startWorldX: world.x,
+      startWorldY: world.y,
       startX: instance.x,
       startY: instance.y,
       widthBase: placement.widthMm / baseFactor,
       heightBase: placement.heightMm / baseFactor,
-      centerX: (placement.lowMm[0] + placement.highMm[0]) / 2,
-      centerY: (placement.lowMm[1] + placement.highMm[1]) / 2,
-      inverse,
+      widthMm: placement.widthMm,
+      heightMm: placement.heightMm,
+      marginMm: margin,
+      visibleMinX: visible.minX,
+      visibleMaxX: visible.maxX,
+      visibleMinY: visible.minY,
+      visibleMaxY: visible.maxY,
+      centerScreenX: worldToScreenX((placement.lowMm[0] + placement.highMm[0]) / 2),
+      centerScreenY: worldToScreenY((placement.lowMm[1] + placement.highMm[1]) / 2),
     };
     overlaySvg?.setPointerCapture?.(event.pointerId);
     guides = { x: null, y: null };
@@ -298,38 +486,52 @@
     app.selectInstance(instanceId);
     const placement = evalData?.placements.find((item) => item.instanceId === instanceId);
     if (!placement) return;
-    const matrix = overlaySvg?.getScreenCTM();
-    if (!matrix) return;
     event.preventDefault();
+    const margin = evalData?.marginMm ?? 0;
     drag = {
       mode: "rotate",
       instanceId,
       pointerId: event.pointerId,
-      startSvgX: 0,
-      startSvgY: 0,
+      startWorldX: 0,
+      startWorldY: 0,
       startX: 0,
       startY: 0,
       widthBase: 0,
       heightBase: 0,
-      centerX: (placement.lowMm[0] + placement.highMm[0]) / 2,
-      centerY: (placement.lowMm[1] + placement.highMm[1]) / 2,
-      inverse: matrix.inverse(),
+      widthMm: placement.widthMm,
+      heightMm: placement.heightMm,
+      marginMm: margin,
+      visibleMinX: 0,
+      visibleMaxX: 0,
+      visibleMinY: 0,
+      visibleMaxY: 0,
+      centerScreenX: worldToScreenX((placement.lowMm[0] + placement.highMm[0]) / 2),
+      centerScreenY: worldToScreenY((placement.lowMm[1] + placement.highMm[1]) / 2),
     };
     overlaySvg?.setPointerCapture?.(event.pointerId);
   }
 
   function handlePointerMove(event: PointerEvent): void {
+    if (panning && panning.pointerId === event.pointerId) {
+      view = {
+        ...view,
+        centerX: panning.startCenterX - (event.clientX - panning.startClientX) / view.zoom,
+        centerY: panning.startCenterY - (event.clientY - panning.startClientY) / view.zoom,
+      };
+      return;
+    }
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const local = new DOMPoint(event.clientX, event.clientY).matrixTransform(drag.inverse);
+    const local = clientToLocal(event.clientX, event.clientY);
     if (drag.mode === "rotate") {
-      let angle = (Math.atan2(local.y - drag.centerY, local.x - drag.centerX) * 180) / Math.PI + 90;
+      let angle = (Math.atan2(local.y - drag.centerScreenY, local.x - drag.centerScreenX) * 180) / Math.PI + 90;
       if (!event.shiftKey) angle = Math.round(angle / 15) * 15;
       angle = ((angle % 360) + 360) % 360;
       patchInstance(drag.instanceId, { rotation: roundClean(angle, 4) }, "rotation-drag");
       return;
     }
-    let x = drag.startX + (local.x - drag.startSvgX) / baseFactor;
-    let y = drag.startY + (local.y - drag.startSvgY) / baseFactor;
+    const world = localToWorldMm(local.x, local.y);
+    let x = drag.startX + (world.x - drag.startWorldX) / baseFactor;
+    let y = drag.startY + (world.y - drag.startWorldY) / baseFactor;
     if (snapToGrid && gridStep > 0) {
       x = Math.round(x / gridStep) * gridStep;
       y = Math.round(y / gridStep) * gridStep;
@@ -370,26 +572,118 @@
     }
     if (Number.isFinite(bestDx)) x += bestDx;
     if (Number.isFinite(bestDy)) y += bestDy;
-    x = Math.max(0, x);
-    y = Math.max(0, y);
-    const margin = evalData?.marginMm ?? 0;
+    // The piece must stay inside the visible canvas; zoom out or pan to go further.
+    const lowX = clampPlacementLowMm(
+      drag.marginMm + x * baseFactor,
+      drag.widthMm,
+      drag.visibleMinX,
+      drag.visibleMaxX,
+      drag.marginMm,
+    );
+    const lowY = clampPlacementLowMm(
+      drag.marginMm + y * baseFactor,
+      drag.heightMm,
+      drag.visibleMinY,
+      drag.visibleMaxY,
+      drag.marginMm,
+    );
+    x = (lowX - drag.marginMm) / baseFactor;
+    y = (lowY - drag.marginMm) / baseFactor;
     guides = {
-      x: guideX === null ? null : margin + guideX * baseFactor,
-      y: guideY === null ? null : margin + guideY * baseFactor,
+      x: guideX === null ? null : drag.marginMm + guideX * baseFactor,
+      y: guideY === null ? null : drag.marginMm + guideY * baseFactor,
     };
     patchInstance(drag.instanceId, { x: roundClean(x, 4), y: roundClean(y, 4) }, "move-drag");
   }
 
-  function handlePointerUp(event: PointerEvent): void {
-    if (!drag || drag.pointerId !== event.pointerId) return;
+  function releasePointerCapture(event: PointerEvent): void {
     try {
       overlaySvg?.releasePointerCapture?.(event.pointerId);
     } catch {
       // Ignore already released capture.
     }
+  }
+
+  function handlePointerUp(event: PointerEvent): void {
+    if (panning && panning.pointerId === event.pointerId) {
+      releasePointerCapture(event);
+      panning = null;
+      return;
+    }
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    releasePointerCapture(event);
     drag = null;
     guides = { x: null, y: null };
     app.endCoalesce();
+  }
+
+  function moveSelectedInstanceBy(dxBase: number, dyBase: number): void {
+    const instance = selectedInstance;
+    const placement = selectedPlacement;
+    if (!instance || !placement || !evalData) return;
+    const margin = evalData.marginMm;
+    const visible = currentVisibleWorld();
+    const lowX = clampPlacementLowMm(
+      placement.lowMm[0] + dxBase * baseFactor,
+      placement.widthMm,
+      visible.minX,
+      visible.maxX,
+      margin,
+    );
+    const lowY = clampPlacementLowMm(
+      placement.lowMm[1] + dyBase * baseFactor,
+      placement.heightMm,
+      visible.minY,
+      visible.maxY,
+      margin,
+    );
+    patchInstance(
+      instance.id,
+      {
+        x: roundClean((lowX - margin) / baseFactor, 4),
+        y: roundClean((lowY - margin) / baseFactor, 4),
+      },
+      "arrow-move",
+    );
+  }
+
+  function handleWindowKeyDown(event: KeyboardEvent): void {
+    if (!selectedInstance || event.defaultPrevented) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const directions: Record<string, [number, number]> = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1],
+    };
+    const direction = directions[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
+    const step = baseStep * (event.ctrlKey || event.metaKey ? 0.1 : 1);
+    moveSelectedInstanceBy(direction[0] * step, direction[1] * step);
+  }
+
+  function stepNumberField(
+    event: KeyboardEvent,
+    current: number,
+    apply: (value: number) => void,
+  ): void {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
+    const delta =
+      baseStep * (event.ctrlKey || event.metaKey ? 0.1 : 1) * (event.key === "ArrowUp" ? 1 : -1);
+    apply(roundClean(current + delta, 6));
   }
 
   // -------------------------------------------------------------- exports ----
@@ -453,6 +747,8 @@
   }
 </script>
 
+<svelte:window onkeydown={handleWindowKeyDown} />
+
 <div class="workspace">
   <!-- left: instances -->
   <aside class="panel">
@@ -501,11 +797,29 @@
             <div class="grid2">
               <div class="field">
                 <label for={`inst-x-${instance.id}`}>X ({baseUnit})</label>
-                <input id={`inst-x-${instance.id}`} class="mono" type="number" step="0.1" min="0" value={instance.x} oninput={(event) => setInstanceNumber(instance.id, "x", event.currentTarget.value)} />
+                <input
+                  id={`inst-x-${instance.id}`}
+                  class="mono"
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  value={instance.x}
+                  oninput={(event) => setInstanceNumber(instance.id, "x", event.currentTarget.value)}
+                  onkeydown={(event) => stepNumberField(event, instance.x, (value) => setInstanceNumber(instance.id, "x", String(value)))}
+                />
               </div>
               <div class="field">
                 <label for={`inst-y-${instance.id}`}>Y ({baseUnit})</label>
-                <input id={`inst-y-${instance.id}`} class="mono" type="number" step="0.1" min="0" value={instance.y} oninput={(event) => setInstanceNumber(instance.id, "y", event.currentTarget.value)} />
+                <input
+                  id={`inst-y-${instance.id}`}
+                  class="mono"
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  value={instance.y}
+                  oninput={(event) => setInstanceNumber(instance.id, "y", event.currentTarget.value)}
+                  onkeydown={(event) => stepNumberField(event, instance.y, (value) => setInstanceNumber(instance.id, "y", String(value)))}
+                />
               </div>
             </div>
             <div class="grid2 mt">
@@ -534,81 +848,103 @@
   <!-- center: sheet preview -->
   <section class="center-col">
     <div class="toolbar-row">
-      <span class="small muted">Drag a piece to move it. Use the round handle above the selection to rotate (15° snap; hold Shift for free rotation).</span>
+      <span class="small muted">Drag a piece to move it. Use the round handle above the selection to rotate (15° snap; Shift = free).</span>
       <span class="spacer"></span>
-      <label class="check small"><input type="checkbox" bind:checked={snapToGrid} /> grid snap</label>
+      <div class="row" role="group" aria-label="Canvas zoom">
+        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out" aria-label="Zoom out">−</button>
+        <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in" aria-label="Zoom in">+</button>
+        <button class="btn small" onclick={() => evalData && !evalData.empty && fitSheet(evalData.widthMm, evalData.heightMm)} title="Fit the sheet into the canvas" aria-label="Fit sheet">Fit</button>
+      </div>
+      <label class="check small" title="Show the grid (independent of snapping)">
+        <input type="checkbox" bind:checked={showGrid} /> grid
+      </label>
+      <label class="check small" title="Snap coordinates to the grid">
+        <input type="checkbox" bind:checked={snapToGrid} /> snap
+      </label>
       <input class="mono" type="number" min="0.0001" step="0.5" style="width:68px" bind:value={gridStep} aria-label="Grid step" title={`Grid step in ${baseUnit}`} />
       <span class="muted small">{baseUnit}</span>
       {#if exporting}
         <span class="badge">exporting {exporting}…</span>
       {/if}
     </div>
-    <div class="canvas-panel">
-      <div class="svg-stage">
-        {#if visibleSvg}
-          <div class="svg-preview-layer" class:stale={showStale}>{@html visibleSvg}</div>
-        {/if}
-        {#if showOverlay && evalData}
-          <svg
-            bind:this={overlaySvg}
-            class="overlay"
-            viewBox={`0 0 ${evalData.widthMm} ${evalData.heightMm}`}
-            onpointermove={handlePointerMove}
-            onpointerup={handlePointerUp}
-            onpointercancel={handlePointerUp}
-          >
-            <rect x="0" y="0" width={evalData.widthMm} height={evalData.heightMm} fill="transparent" onpointerdown={() => app.selectInstance(null)} />
-            {#if guides.x !== null || guides.y !== null}
-              <g pointer-events="none">
-                {#if guides.x !== null}
-                  <line x1={guides.x} y1={0} x2={guides.x} y2={evalData.heightMm} stroke="#d97706" stroke-width="0.35" stroke-dasharray="2,2" />
-                {/if}
-                {#if guides.y !== null}
-                  <line x1={0} y1={guides.y} x2={evalData.widthMm} y2={guides.y} stroke="#d97706" stroke-width="0.35" stroke-dasharray="2,2" />
-                {/if}
-              </g>
-            {/if}
-            {#each evalData.placements as placement (placement.instanceId)}
-              {@const selected = placement.instanceId === app.ui.selectedInstanceId}
-              <g>
-                <rect
-                  x={placement.lowMm[0]}
-                  y={placement.lowMm[1]}
-                  width={placement.widthMm}
-                  height={placement.heightMm}
-                  fill={selected ? "rgba(31,111,92,0.10)" : "transparent"}
-                  stroke={selected ? "#1f6f5c" : "#7b8a83"}
-                  stroke-width={selected ? 0.8 : 0.35}
-                  stroke-dasharray={selected ? undefined : "2,2"}
-                  style="cursor:move"
-                  onpointerdown={(event) => startMove(event, placement.instanceId)}
-                />
-                {#if selected}
-                  <text x={placement.lowMm[0]} y={placement.lowMm[1] - 3.2} font-size="3.6" font-weight="650" fill="#165344" pointer-events="none">{placement.label}</text>
-                  <line
-                    x1={(placement.lowMm[0] + placement.highMm[0]) / 2}
-                    y1={placement.lowMm[1]}
-                    x2={(placement.lowMm[0] + placement.highMm[0]) / 2}
-                    y2={placement.lowMm[1] - 6}
-                    stroke="#1f6f5c"
-                    stroke-width="0.45"
-                    pointer-events="none"
-                  />
-                  <circle
-                    cx={(placement.lowMm[0] + placement.highMm[0]) / 2}
-                    cy={placement.lowMm[1] - 7}
-                    r="2.3"
-                    fill="#ffffff"
-                    stroke="#1f6f5c"
-                    stroke-width="0.8"
-                    style="cursor:grab"
-                    onpointerdown={(event) => startRotate(event, placement.instanceId)}
-                  />
-                {/if}
-              </g>
+    <div class="canvas-panel plain">
+      <div class="svg-stage" bind:this={stageEl} use:measureStage onwheel={handleWheel}>
+        {#if showGrid && gridLines.x.length + gridLines.y.length > 0}
+          <svg class="grid-layer" width={stageW} height={stageH} viewBox={`0 0 ${stageW} ${stageH}`} aria-hidden="true">
+            {#each gridLines.x as line (line.pos)}
+              <line class={`grid-line ${line.kind}`} x1={line.pos} y1="0" x2={line.pos} y2={stageH} />
+            {/each}
+            {#each gridLines.y as line (line.pos)}
+              <line class={`grid-line ${line.kind}`} x1="0" y1={line.pos} x2={stageW} y2={line.pos} />
             {/each}
           </svg>
         {/if}
+        {#if visibleSvg && previewSize}
+          <div class="svg-preview-layer world" class:stale={showStale} style={previewWorldStyle}>{@html visibleSvg}</div>
+        {/if}
+        <svg
+          bind:this={overlaySvg}
+          class="overlay"
+          class:panning={panning !== null}
+          class:dragging-piece={drag?.mode === "move"}
+          width={stageW}
+          height={stageH}
+          viewBox={`0 0 ${stageW} ${stageH}`}
+          onpointermove={handlePointerMove}
+          onpointerup={handlePointerUp}
+          onpointercancel={handlePointerUp}
+        >
+          <rect x="0" y="0" width={stageW} height={stageH} fill="transparent" onpointerdown={handleBackgroundPointerDown} />
+          {#if guides.x !== null || guides.y !== null}
+            <g pointer-events="none">
+              {#if guides.x !== null}
+                <line x1={worldToScreenX(guides.x)} y1="0" x2={worldToScreenX(guides.x)} y2={stageH} stroke="#d97706" stroke-width="1" stroke-dasharray="5,4" />
+              {/if}
+              {#if guides.y !== null}
+                <line x1="0" y1={worldToScreenY(guides.y)} x2={stageW} y2={worldToScreenY(guides.y)} stroke="#d97706" stroke-width="1" stroke-dasharray="5,4" />
+              {/if}
+            </g>
+          {/if}
+          {#each placementViews as placement (placement.instanceId)}
+            {@const selected = placement.instanceId === app.ui.selectedInstanceId}
+            <g>
+              <rect
+                x={placement.sx}
+                y={placement.sy}
+                width={placement.sw}
+                height={placement.sh}
+                fill={selected ? "rgba(31,111,92,0.10)" : "transparent"}
+                stroke={selected ? "#1f6f5c" : "#7b8a83"}
+                stroke-width={selected ? 1.8 : 1.1}
+                stroke-dasharray={selected ? undefined : "5,4"}
+                style="cursor:move"
+                onpointerdown={(event) => startMove(event, placement.instanceId)}
+              />
+              {#if selected}
+                <text x={placement.sx} y={placement.sy - 8} font-size="12.5" font-weight="650" fill="#165344" pointer-events="none">{placement.label}</text>
+                <line
+                  x1={placement.centerSx}
+                  y1={placement.topSy}
+                  x2={placement.centerSx}
+                  y2={placement.topSy - 16}
+                  stroke="#1f6f5c"
+                  stroke-width="1.8"
+                  pointer-events="none"
+                />
+                <circle
+                  cx={placement.centerSx}
+                  cy={placement.topSy - 23}
+                  r="8"
+                  fill="#ffffff"
+                  stroke="#1f6f5c"
+                  stroke-width="2"
+                  style="cursor:grab"
+                  onpointerdown={(event) => startRotate(event, placement.instanceId)}
+                />
+              {/if}
+            </g>
+          {/each}
+        </svg>
         {#if !evalData}
           <div class="stage-empty">Waiting for the Python sheet preview…</div>
         {:else if evalData.empty && sheetErrors.length === 0}
@@ -619,8 +955,13 @@
         {:else if evalData.empty}
           <div class="stage-empty">The sheet cannot be previewed until the errors in the right panel are fixed.</div>
         {/if}
+        {#if evalData}
+          <div class="stage-help">
+            drag empty canvas (or middle mouse) to pan · wheel to zoom · {#if showGrid}grid {gridStep} {baseUnit} · {/if}arrows move selected piece ({baseUnit})
+          </div>
+        {/if}
         {#if showStale}
-          <div class="stage-note" style="left:auto; right:10px">stale preview — fix sheet errors</div>
+          <div class="stage-note" style="left:auto; right:10px; bottom:30px">stale preview — fix sheet errors</div>
         {/if}
       </div>
     </div>
