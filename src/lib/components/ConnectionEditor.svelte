@@ -224,34 +224,35 @@
           value={foldsTotalExpression(folds)}
         />
       {:else}
-        <input class="mono" value={connection.allowance} oninput={(event) => onPatch(connection.id, { allowance: event.currentTarget.value }, "allowance")} />
+        <input class="mono" data-step="grid" value={connection.allowance} oninput={(event) => onPatch(connection.id, { allowance: event.currentTarget.value }, "allowance")} />
       {/if}
     </div>
     {#if connection.type === "parabola" || connection.type === "catenary"}
       <div class="field">
         <label>Sag ({baseUnit})</label>
-        <input class="mono" value={connection.sag} oninput={(event) => onPatch(connection.id, { sag: event.currentTarget.value }, "sag")} />
+        <input class="mono" data-step="grid" value={connection.sag} oninput={(event) => onPatch(connection.id, { sag: event.currentTarget.value }, "sag")} />
       </div>
     {:else if connection.type === "biarc"}
       <div class="field">
         <label>Split (0–1)</label>
-        <input class="mono" value={connection.split} oninput={(event) => onPatch(connection.id, { split: event.currentTarget.value }, "split")} />
+        <input class="mono" data-step="0.1" value={connection.split} oninput={(event) => onPatch(connection.id, { split: event.currentTarget.value }, "split")} />
       </div>
     {:else if connection.type === "polyline"}
       <div class="field">
         <label>Bend radius ({baseUnit})</label>
-        <input class="mono" placeholder="0" value={connection.bendRadius ?? ""} oninput={(event) => onPatch(connection.id, { bendRadius: event.currentTarget.value }, "bendRadius")} />
+        <input class="mono" data-step="grid" placeholder="0" value={connection.bendRadius ?? ""} oninput={(event) => onPatch(connection.id, { bendRadius: event.currentTarget.value }, "bendRadius")} />
       </div>
     {:else if connection.type === "spline"}
       <div class="field">
         <label>Tension (0 loose – 1 tight)</label>
-        <input class="mono" value={connection.tension ?? "0.5"} oninput={(event) => onPatch(connection.id, { tension: event.currentTarget.value }, "tension")} />
+        <input class="mono" data-step="0.1" value={connection.tension ?? "0.5"} oninput={(event) => onPatch(connection.id, { tension: event.currentTarget.value }, "tension")} />
       </div>
     {:else if connection.type === "arc"}
       <div class="field">
         <label>Radius ({baseUnit}, empty = half chord)</label>
         <input
           class="mono"
+          data-step="grid"
           placeholder="auto (half distance)"
           value={connection.arcRadius ?? ""}
           oninput={(event) => onPatch(connection.id, { arcRadius: event.currentTarget.value }, "arcRadius")}
@@ -295,11 +296,11 @@
     <div class="grid3 mt">
       <div class="field">
         <label>Corner radius ({baseUnit})</label>
-        <input class="mono" placeholder="none" value={connection.cornerRadius} oninput={(event) => onPatch(connection.id, { cornerRadius: event.currentTarget.value }, "cornerRadius")} />
+        <input class="mono" data-step="grid" placeholder="none" value={connection.cornerRadius} oninput={(event) => onPatch(connection.id, { cornerRadius: event.currentTarget.value }, "cornerRadius")} />
       </div>
       <div class="field">
         <label>Corner allowance ({baseUnit})</label>
-        <input class="mono" placeholder="none" value={connection.cornerAllowance} oninput={(event) => onPatch(connection.id, { cornerAllowance: event.currentTarget.value }, "cornerAllowance")} />
+        <input class="mono" data-step="grid" placeholder="none" value={connection.cornerAllowance} oninput={(event) => onPatch(connection.id, { cornerAllowance: event.currentTarget.value }, "cornerAllowance")} />
       </div>
       <div class="field">
         <span class="field-label">Fold edge</span>
@@ -332,6 +333,7 @@
             style="width:74px"
             aria-label={`Hem fold width ${foldIndex + 1}`}
             data-hint={HINTS.hemFoldWidth}
+            data-step="grid"
             value={fold}
             oninput={(event) => setFold(foldIndex, event.currentTarget.value)}
           />
@@ -366,6 +368,7 @@
         class="mono"
         aria-label="Notch value"
         data-hint={notch.mode === "at" ? HINTS.notchValueAt : HINTS.notchValueDistance}
+        data-step={notch.mode === "at" ? "0.1" : "grid"}
         style="width:72px"
         value={notch.value}
         oninput={(event) => onPatchNotch(connection.id, notch.id, { value: event.currentTarget.value }, "value")}

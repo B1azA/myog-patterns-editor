@@ -1887,6 +1887,91 @@ test("project files: save, new, load, validation errors and autosave restore", a
   await expect(page.locator(".svg-preview-layer svg text.edge-label")).toHaveCount(4);
 });
 
+test("every numeric cell steps with arrows and Ctrl+arrows for finer values", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+
+  // Text expression cells: plain arrow uses the grid step, Ctrl uses one tenth.
+  const miter = page.locator("#piece-miter");
+  await expect(miter).toHaveValue("4");
+  await miter.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(miter).toHaveValue("4.1");
+  await page.keyboard.press("Control+ArrowUp");
+  await expect(miter).toHaveValue("4.11");
+  await page.keyboard.press("ArrowDown");
+  await expect(miter).toHaveValue("4.01");
+
+  const tolerance = page.locator("#piece-tolerance");
+  await tolerance.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(tolerance).toHaveValue("0.03");
+  await page.keyboard.press("Control+ArrowDown");
+  await expect(tolerance).toHaveValue("0.029");
+
+  const quantity = page.locator("#piece-quantity");
+  await quantity.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(quantity).toHaveValue("2");
+  await page.keyboard.press("Control+ArrowUp");
+  await expect(quantity).toHaveValue("3");
+  await page.keyboard.press("Control+ArrowDown");
+  await expect(quantity).toHaveValue("2");
+
+  // Connection allowance is a base-unit expression using the grid step.
+  const connections = section(page, "Connections");
+  const allowance = connections.locator(".card").first().locator(".grid3 input.mono").first();
+  await allowance.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(allowance).toHaveValue("1");
+  await page.keyboard.press("Control+ArrowUp");
+  await expect(allowance).toHaveValue("1.1");
+
+  // Variable expression accepts a number and steps the same way.
+  const leftPanel = page.locator("aside.panel").first();
+  await leftPanel.getByRole("button", { name: "+ Variable" }).click();
+  await leftPanel.locator('input[placeholder="name"]').fill("N");
+  const expression = leftPanel.locator('input[placeholder="expression"]');
+  await expression.fill("10");
+  await expression.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(expression).toHaveValue("11");
+  await page.keyboard.press("Control+ArrowDown");
+  await expect(expression).toHaveValue("10.9");
+  // Non-numeric expressions are left alone by arrow keys.
+  await expression.fill("N + 1");
+  await page.keyboard.press("ArrowUp");
+  await expect(expression).toHaveValue("N + 1");
+
+  // Sheet number fields (step 0.1 -> Ctrl 0.01; rotation step 1 -> Ctrl 0.1).
+  await page.getByRole("button", { name: /^Sheet/ }).click();
+  await page.getByRole("button", { name: "+ First piece" }).click();
+  const sheetAppearance = await openSection(page, "Sheet appearance");
+  const margin = sheetAppearance.locator('input[type="number"]').first();
+  await margin.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(margin).toHaveValue("1.6");
+  await page.keyboard.press("Control+ArrowUp");
+  await expect(margin).toHaveValue("1.61");
+  const rotation = page.locator('input[id^="inst-r-"]');
+  await rotation.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(rotation).toHaveValue("1");
+  await page.keyboard.press("Control+ArrowDown");
+  await expect(rotation).toHaveValue("0.9");
+
+  // Fabric roll settings.
+  await page.getByRole("button", { name: /^Fabric rolls/ }).click();
+  const rollWidth = page.locator("#roll-width");
+  await rollWidth.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(rollWidth).toHaveValue("150.1");
+  await page.keyboard.press("Control+ArrowUp");
+  await expect(rollWidth).toHaveValue("150.11");
+  await page.keyboard.press("Control+ArrowDown");
+  await expect(rollWidth).toHaveValue("150.1");
+});
+
 test("measure tool snaps to points and curves with straight and along-curve modes", async ({ page }) => {
   await page.goto("/?example=stuff-sack", { waitUntil: "domcontentloaded" });
   await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });

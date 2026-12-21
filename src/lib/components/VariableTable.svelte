@@ -36,6 +36,7 @@
         placeholder="expression"
         aria-label="Variable expression"
         data-hint={HINTS["Variable expression"]}
+        data-step="grid"
         value={variable.expression}
         oninput={(event) => onPatch(variable.id, { expression: event.currentTarget.value })}
       />

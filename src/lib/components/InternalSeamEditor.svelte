@@ -116,6 +116,7 @@
         class="mono"
         aria-label="Internal seam bend radius"
         data-hint={HINTS.internalSeamBend}
+        data-step="grid"
         value={seam.bendRadius}
         oninput={(event) => onChange(seam.id, { bendRadius: event.currentTarget.value }, "bendRadius")}
       />
@@ -127,6 +128,7 @@
         class="mono"
         aria-label="Internal seam tension"
         data-hint={HINTS.internalSeamTension}
+        data-step="0.1"
         value={seam.tension}
         oninput={(event) => onChange(seam.id, { tension: event.currentTarget.value }, "tension")}
       />
@@ -138,6 +140,7 @@
         class="mono"
         aria-label="Internal seam sag"
         data-hint={HINTS.internalSeamSag}
+        data-step="grid"
         value={seam.sag}
         oninput={(event) => onChange(seam.id, { sag: event.currentTarget.value }, "sag")}
       />
@@ -150,6 +153,7 @@
           class="mono"
           aria-label="Internal seam radius"
           data-hint={HINTS.internalSeamRadius}
+          data-step="grid"
           placeholder="auto"
           value={seam.arcRadius}
           oninput={(event) => onChange(seam.id, { arcRadius: event.currentTarget.value }, "arcRadius")}
@@ -195,6 +199,7 @@
           class="mono grow"
           aria-label={`Seam node ${nodeIndex + 1} x`}
           data-hint={HINTS.internalSeamNodes}
+          data-step="grid"
           value={node.x}
           oninput={(event) => updateNode(nodeIndex, "x", event.currentTarget.value)}
         />
@@ -203,6 +208,7 @@
           class="mono grow"
           aria-label={`Seam node ${nodeIndex + 1} y`}
           data-hint={HINTS.internalSeamNodes}
+          data-step="grid"
           value={node.y}
           oninput={(event) => updateNode(nodeIndex, "y", event.currentTarget.value)}
         />
@@ -231,6 +237,7 @@
       <input
         class="mono"
         aria-label="Seam notch value"
+        data-step={notch.mode === "at" ? "0.1" : "grid"}
         style="width:72px"
         value={notch.value}
         oninput={(event) => patchNotch(notch.id, { value: event.currentTarget.value }, "value")}

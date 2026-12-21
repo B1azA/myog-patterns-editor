@@ -2361,11 +2361,11 @@
               </div>
               <div class="field">
                 <label for="piece-miter" data-hint={HINTS.miterLimit}>Miter limit</label>
-                <input id="piece-miter" class="mono" value={piece.settings.miterLimit} oninput={(event) => patchSettings({ miterLimit: event.currentTarget.value }, "miterLimit")} />
+                <input id="piece-miter" class="mono" data-step="0.1" value={piece.settings.miterLimit} oninput={(event) => patchSettings({ miterLimit: event.currentTarget.value }, "miterLimit")} />
               </div>
               <div class="field">
                 <label for="piece-tolerance" data-hint={HINTS.pieceTolerance}>Tolerance (mm)</label>
-                <input id="piece-tolerance" class="mono" value={piece.settings.tolerance} oninput={(event) => patchSettings({ tolerance: event.currentTarget.value }, "tolerance")} />
+                <input id="piece-tolerance" class="mono" data-step="0.01" value={piece.settings.tolerance} oninput={(event) => patchSettings({ tolerance: event.currentTarget.value }, "tolerance")} />
               </div>
             </div>
             <div class="grid3 mt">
@@ -2391,6 +2391,7 @@
                   type="number"
                   min="1"
                   step="1"
+                  data-fine-step="1"
                   value={piece.metadata.quantity}
                   oninput={(event) => patchMetadata({ quantity: Math.max(1, Math.trunc(Number(event.currentTarget.value) || 1)) }, "quantity", true)}
                 />
@@ -2469,6 +2470,7 @@
                     class="mono grow"
                     aria-label="Point x expression"
                     data-hint={HINTS.pointX}
+                    data-step="grid"
                     placeholder="e.g. [1].x + width"
                     value={point.x}
                     oninput={(event) => patchPoint(point.id, { x: event.currentTarget.value }, "x")}
@@ -2479,6 +2481,7 @@
                     class="mono grow"
                     aria-label="Point y expression"
                     data-hint={HINTS.pointY}
+                    data-step="grid"
                     placeholder="e.g. [1].y + height"
                     value={point.y}
                     oninput={(event) => patchPoint(point.id, { y: event.currentTarget.value }, "y")}
@@ -2524,11 +2527,11 @@
               </div>
               <div class="field">
                 <label for="start-radius">Corner radius ({baseUnit})</label>
-                <input id="start-radius" class="mono" placeholder="none" value={piece.start.cornerRadius} oninput={(event) => patchStart({ cornerRadius: event.currentTarget.value }, "cornerRadius")} />
+                <input id="start-radius" class="mono" data-step="grid" placeholder="none" value={piece.start.cornerRadius} oninput={(event) => patchStart({ cornerRadius: event.currentTarget.value }, "cornerRadius")} />
               </div>
               <div class="field">
                 <label for="start-allowance">Corner allowance ({baseUnit})</label>
-                <input id="start-allowance" class="mono" placeholder="none" value={piece.start.cornerAllowance} oninput={(event) => patchStart({ cornerAllowance: event.currentTarget.value }, "cornerAllowance")} />
+                <input id="start-allowance" class="mono" data-step="grid" placeholder="none" value={piece.start.cornerAllowance} oninput={(event) => patchStart({ cornerAllowance: event.currentTarget.value }, "cornerAllowance")} />
               </div>
             </div>
           </div>
@@ -2622,9 +2625,9 @@
                       <div class="row wrap mt">
                         <span class="muted tiny" style="width:18px">#{pointIndex + 1}</span>
                         <span class="muted">x</span>
-                        <input class="mono grow" aria-label="Hole point x" data-hint={HINTS.holePointX} value={hp.x} oninput={(event) => patchHolePoint(hole.id, hp.id, { x: event.currentTarget.value }, "x")} />
+                        <input class="mono grow" aria-label="Hole point x" data-hint={HINTS.holePointX} data-step="grid" value={hp.x} oninput={(event) => patchHolePoint(hole.id, hp.id, { x: event.currentTarget.value }, "x")} />
                         <span class="muted">y</span>
-                        <input class="mono grow" aria-label="Hole point y" data-hint={HINTS.holePointY} value={hp.y} oninput={(event) => patchHolePoint(hole.id, hp.id, { y: event.currentTarget.value }, "y")} />
+                        <input class="mono grow" aria-label="Hole point y" data-hint={HINTS.holePointY} data-step="grid" value={hp.y} oninput={(event) => patchHolePoint(hole.id, hp.id, { y: event.currentTarget.value }, "y")} />
                         <button class="btn small danger" onclick={() => removeHolePoint(hole.id, hp.id)} title="Remove point">✕</button>
                       </div>
                     {/each}
@@ -2646,7 +2649,7 @@
                 <div class="grid2 mt">
                   <div class="field">
                     <label>Allowance override ({baseUnit})</label>
-                    <input class="mono" placeholder="use contour" value={hole.allowance} oninput={(event) => patchHole(hole.id, { allowance: event.currentTarget.value }, "allowance")} />
+                    <input class="mono" data-step="grid" placeholder="use contour" value={hole.allowance} oninput={(event) => patchHole(hole.id, { allowance: event.currentTarget.value }, "allowance")} />
                   </div>
                   <div class="field">
                     <label>Join style override</label>
@@ -2660,7 +2663,7 @@
                 </div>
                 <div class="field mt">
                   <label>Miter limit override</label>
-                  <input class="mono" placeholder="inherit" value={hole.miterLimit} oninput={(event) => patchHole(hole.id, { miterLimit: event.currentTarget.value }, "miterLimit")} />
+                  <input class="mono" data-step="0.1" placeholder="inherit" value={hole.miterLimit} oninput={(event) => patchHole(hole.id, { miterLimit: event.currentTarget.value }, "miterLimit")} />
                 </div>
               </div>
             {/each}
@@ -2724,7 +2727,7 @@
                   <div class="grid2 mt">
                     <div class="field">
                       <label>Value ({operation.mode === "at" ? "fraction" : baseUnit})</label>
-                      <input class="mono" value={operation.value} oninput={(event) => patchOperation(operation.id, { value: event.currentTarget.value }, "value")} />
+                      <input class="mono" data-step={operation.mode === "at" ? "0.1" : "grid"} value={operation.value} oninput={(event) => patchOperation(operation.id, { value: event.currentTarget.value }, "value")} />
                     </div>
                     <div class="field">
                       <label>Label</label>
@@ -2754,11 +2757,11 @@
                   <div class="grid3 mt">
                     <div class="field">
                       <label>Position value ({operation.mode === "at" ? "fraction" : baseUnit})</label>
-                      <input class="mono" value={operation.value} oninput={(event) => patchOperation(operation.id, { value: event.currentTarget.value }, "value")} />
+                      <input class="mono" data-step={operation.mode === "at" ? "0.1" : "grid"} value={operation.value} oninput={(event) => patchOperation(operation.id, { value: event.currentTarget.value }, "value")} />
                     </div>
                     <div class="field">
                       <label>Width ({baseUnit})</label>
-                      <input class="mono" value={operation.width} oninput={(event) => patchOperation(operation.id, { width: event.currentTarget.value }, "width")} />
+                      <input class="mono" data-step="grid" value={operation.width} oninput={(event) => patchOperation(operation.id, { width: event.currentTarget.value }, "width")} />
                     </div>
                     <div class="field">
                       <label>Label</label>
@@ -2778,16 +2781,16 @@
                     {#if operation.apexMode === "depth"}
                       <div class="field">
                         <label>Depth ({baseUnit})</label>
-                        <input class="mono" value={operation.depth} oninput={(event) => patchOperation(operation.id, { depth: event.currentTarget.value }, "depth")} />
+                        <input class="mono" data-step="grid" value={operation.depth} oninput={(event) => patchOperation(operation.id, { depth: event.currentTarget.value }, "depth")} />
                       </div>
                     {:else}
                       <div class="field">
                         <label>Apex X ({baseUnit})</label>
-                        <input class="mono" value={operation.apexX} oninput={(event) => patchOperation(operation.id, { apexX: event.currentTarget.value }, "apexX")} />
+                        <input class="mono" data-step="grid" value={operation.apexX} oninput={(event) => patchOperation(operation.id, { apexX: event.currentTarget.value }, "apexX")} />
                       </div>
                       <div class="field">
                         <label>Apex Y ({baseUnit})</label>
-                        <input class="mono" value={operation.apexY} oninput={(event) => patchOperation(operation.id, { apexY: event.currentTarget.value }, "apexY")} />
+                        <input class="mono" data-step="grid" value={operation.apexY} oninput={(event) => patchOperation(operation.id, { apexY: event.currentTarget.value }, "apexY")} />
                       </div>
                     {/if}
                   </div>
@@ -2804,33 +2807,33 @@
                     </div>
                     <div class="field">
                       <label>At ({baseUnit})</label>
-                      <input class="mono" value={operation.at} oninput={(event) => patchOperation(operation.id, { at: event.currentTarget.value }, "at")} />
+                      <input class="mono" data-step="grid" value={operation.at} oninput={(event) => patchOperation(operation.id, { at: event.currentTarget.value }, "at")} />
                     </div>
                   </div>
                 {:else if operation.type === "rotate"}
                   <div class="grid3 mt">
                     <div class="field">
                       <label>Angle (deg, clockwise)</label>
-                      <input class="mono" value={operation.angle} oninput={(event) => patchOperation(operation.id, { angle: event.currentTarget.value }, "angle")} />
+                      <input class="mono" data-step="1" value={operation.angle} oninput={(event) => patchOperation(operation.id, { angle: event.currentTarget.value }, "angle")} />
                     </div>
                     <div class="field">
                       <label>Origin X ({baseUnit})</label>
-                      <input class="mono" value={operation.originX} oninput={(event) => patchOperation(operation.id, { originX: event.currentTarget.value }, "originX")} />
+                      <input class="mono" data-step="grid" value={operation.originX} oninput={(event) => patchOperation(operation.id, { originX: event.currentTarget.value }, "originX")} />
                     </div>
                     <div class="field">
                       <label>Origin Y ({baseUnit})</label>
-                      <input class="mono" value={operation.originY} oninput={(event) => patchOperation(operation.id, { originY: event.currentTarget.value }, "originY")} />
+                      <input class="mono" data-step="grid" value={operation.originY} oninput={(event) => patchOperation(operation.id, { originY: event.currentTarget.value }, "originY")} />
                     </div>
                   </div>
                 {:else if operation.type === "translate"}
                   <div class="grid2 mt">
                     <div class="field">
                       <label>dx ({baseUnit})</label>
-                      <input class="mono" value={operation.dx} oninput={(event) => patchOperation(operation.id, { dx: event.currentTarget.value }, "dx")} />
+                      <input class="mono" data-step="grid" value={operation.dx} oninput={(event) => patchOperation(operation.id, { dx: event.currentTarget.value }, "dx")} />
                     </div>
                     <div class="field">
                       <label>dy ({baseUnit})</label>
-                      <input class="mono" value={operation.dy} oninput={(event) => patchOperation(operation.id, { dy: event.currentTarget.value }, "dy")} />
+                      <input class="mono" data-step="grid" value={operation.dy} oninput={(event) => patchOperation(operation.id, { dy: event.currentTarget.value }, "dy")} />
                     </div>
                   </div>
                 {:else if operation.type === "rename"}
@@ -2867,21 +2870,21 @@
                 <div class="grid3 mt">
                   <div class="field">
                     <label>x ({baseUnit})</label>
-                    <input class="mono" value={annotation.x} oninput={(event) => patchAnnotation(annotation.id, { x: event.currentTarget.value }, "x")} />
+                    <input class="mono" data-step="grid" value={annotation.x} oninput={(event) => patchAnnotation(annotation.id, { x: event.currentTarget.value }, "x")} />
                   </div>
                   <div class="field">
                     <label>y ({baseUnit})</label>
-                    <input class="mono" value={annotation.y} oninput={(event) => patchAnnotation(annotation.id, { y: event.currentTarget.value }, "y")} />
+                    <input class="mono" data-step="grid" value={annotation.y} oninput={(event) => patchAnnotation(annotation.id, { y: event.currentTarget.value }, "y")} />
                   </div>
                   <div class="field">
                     <label>Size ({baseUnit})</label>
-                    <input class="mono" value={annotation.size} oninput={(event) => patchAnnotation(annotation.id, { size: event.currentTarget.value }, "size")} />
+                    <input class="mono" data-step="grid" value={annotation.size} oninput={(event) => patchAnnotation(annotation.id, { size: event.currentTarget.value }, "size")} />
                   </div>
                 </div>
                 <div class="grid3 mt">
                   <div class="field">
                     <label>Rotation (deg)</label>
-                    <input class="mono" value={annotation.rotation} oninput={(event) => patchAnnotation(annotation.id, { rotation: event.currentTarget.value }, "rotation")} />
+                    <input class="mono" data-step="1" value={annotation.rotation} oninput={(event) => patchAnnotation(annotation.id, { rotation: event.currentTarget.value }, "rotation")} />
                   </div>
                   <div class="field">
                     <label>Anchor</label>
@@ -2957,11 +2960,11 @@
                 <div class="grid2 mt">
                   <div class="field">
                     <label>Tolerance ({baseUnit})</label>
-                    <input class="mono" value={seam.tolerance} oninput={(event) => patchSeam(seam.id, { tolerance: event.currentTarget.value }, "tolerance")} />
+                    <input class="mono" data-step="grid" value={seam.tolerance} oninput={(event) => patchSeam(seam.id, { tolerance: event.currentTarget.value }, "tolerance")} />
                   </div>
                   <div class="field">
                     <label>Notch fraction (0–1)</label>
-                    <input class="mono" value={seam.fraction} oninput={(event) => patchSeam(seam.id, { fraction: event.currentTarget.value }, "fraction")} />
+                    <input class="mono" data-step="0.1" value={seam.fraction} oninput={(event) => patchSeam(seam.id, { fraction: event.currentTarget.value }, "fraction")} />
                   </div>
                 </div>
                 {#if seamResult}

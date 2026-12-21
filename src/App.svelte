@@ -5,6 +5,7 @@
   import PieceTab from "./lib/components/PieceTab.svelte";
   import SheetTab from "./lib/components/SheetTab.svelte";
   import { SHORTCUT_GROUPS, hasOpenModal, isEditableTarget } from "./lib/shortcuts";
+  import { addNumericSteppingListener } from "./lib/numericStepping";
   import { HINTS, hintScope } from "./lib/hints";
   import { UNIT_OPTIONS } from "./lib/units";
   import type { Unit } from "./lib/project/types";
@@ -38,7 +39,11 @@
     }
     void app.init();
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    const removeNumericStepping = addNumericSteppingListener(window);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      removeNumericStepping();
+    };
   });
 
   $effect(() => {

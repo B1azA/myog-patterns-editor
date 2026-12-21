@@ -100,6 +100,15 @@ stepping behaviour).
 | `Shift+N` | – | Add a new roll |
 | `R` / `Shift+R` | Rotate selected instance ±90° | Rotate selected placement ±90° |
 
+## Numeric fields
+
+Every field that accepts a number or a numeric expression can be stepped from
+the keyboard: focus the cell and press `ArrowUp` / `ArrowDown`; hold
+`Ctrl`/`Cmd` for one tenth of the step (finer adjustment). Coordinate and length
+fields follow the current **grid step**; other fields use their natural step
+(for example `0.1` for margins, `1` for rotation, one tenth for dimensionless
+factors). Non-numeric expressions such as `W + 1` are left untouched.
+
 ## Hints
 
 Hints are available throughout the editor: settings, metadata, form fields,
