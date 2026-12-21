@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { CONNECTION_TYPES, connectionTitle } from "../connections";
+  import { CONNECTION_TYPES, connectionTargetIds, connectionTitle } from "../connections";
+  import { isMultiPointConnection } from "../project/mutations";
   import type { ConnectionDef, ConnectionType, PieceDef } from "../project/types";
 
   let {
@@ -39,8 +40,41 @@
     onRemoveNotch: (connectionId: string, notchId: string) => void;
   } = $props();
 
-  const target = $derived(piece.points.find((item) => item.id === connection.toPointId));
-  const title = $derived(connectionTitle(index, connection, target, edgeLetter));
+  const title = $derived(connectionTitle(index, connection, piece.points, edgeLetter));
+  const multi = $derived(isMultiPointConnection(connection.type));
+  const targets = $derived(connectionTargetIds(connection));
+  const maxTargets = $derived(connection.type === "arc3" ? 2 : Number.POSITIVE_INFINITY);
+  const availableTargets = $derived(piece.points.filter((point) => !targets.includes(point.id)));
+
+  function updateTargets(next: string[]): void {
+    onPatch(
+      connection.id,
+      { toPointIds: next, toPointId: next.length > 0 ? next[next.length - 1] : null },
+      "toPointIds",
+    );
+  }
+
+  function appendTarget(targetId: string): void {
+    if (!targetId || targets.length >= maxTargets) return;
+    updateTargets([...targets, targetId]);
+  }
+
+  function removeTarget(targetIndex: number): void {
+    updateTargets(targets.filter((_id, idx) => idx !== targetIndex));
+  }
+
+  function moveTarget(targetIndex: number, delta: number): void {
+    const nextIndex = targetIndex + delta;
+    if (nextIndex < 0 || nextIndex >= targets.length) return;
+    const next = [...targets];
+    const [item] = next.splice(targetIndex, 1);
+    next.splice(nextIndex, 0, item);
+    updateTargets(next);
+  }
+
+  function pointName(id: string): string {
+    return piece.points.find((point) => point.id === id)?.name || "(unnamed)";
+  }
 </script>
 
 <div class="card connection-editor">
@@ -68,6 +102,20 @@
         <span class="field-label">Target</span>
         <div class="small muted" style="padding-top:5px">Returns to the start point {piece.points.find((item) => item.id === piece.start.pointId)?.name ?? "?"}.</div>
       </div>
+    {:else if multi}
+      <div class="field">
+        <span class="field-label">{connection.type === "arc3" ? "Waypoints (middle, end)" : "Target points (ordered)"}</span>
+        <div class="small muted" style="padding-top:5px">
+          {#if targets.length === 0}
+            No target points yet.
+          {:else}
+            {targets.map(pointName).join(" → ")}
+          {/if}
+          {#if connection.type === "arc3" && targets.length < 2}
+            · needs {2 - targets.length} more point{2 - targets.length === 1 ? "" : "s"}
+          {/if}
+        </div>
+      </div>
     {:else}
       <div class="field">
         <label>Target point</label>
@@ -80,6 +128,49 @@
       </div>
     {/if}
   </div>
+
+  {#if multi}
+    <div class="mt">
+      {#each targets as targetId, targetIndex (targetId)}
+        <div class="row wrap" style="margin-bottom:5px">
+          <span class="muted tiny" style="width:22px">{connection.type === "arc3" ? (targetIndex === 0 ? "mid" : "end") : `#${targetIndex + 1}`}</span>
+          <select
+            class="grow"
+            value={targetId}
+            onchange={(event) => {
+              const next = [...targets];
+              next[targetIndex] = event.currentTarget.value;
+              updateTargets(next);
+            }}
+          >
+            {#each piece.points as point (point.id)}
+              <option value={point.id}>{point.name || "(unnamed)"}</option>
+            {/each}
+          </select>
+          <button class="btn small" disabled={targetIndex === 0} onclick={() => moveTarget(targetIndex, -1)} title="Move waypoint earlier">↑</button>
+          <button class="btn small" disabled={targetIndex === targets.length - 1} onclick={() => moveTarget(targetIndex, 1)} title="Move waypoint later">↓</button>
+          <button class="btn small danger" onclick={() => removeTarget(targetIndex)} title="Remove waypoint">✕</button>
+        </div>
+      {/each}
+      {#if targets.length < maxTargets && availableTargets.length > 0}
+        <select
+          aria-label="Add target point"
+          value=""
+          onchange={(event) => {
+            const value = event.currentTarget.value;
+            event.currentTarget.value = "";
+            appendTarget(value);
+          }}
+        >
+          <option value="">+ Add target point…</option>
+          {#each availableTargets as point (point.id)}
+            <option value={point.id}>{point.name || "(unnamed)"}</option>
+          {/each}
+        </select>
+      {/if}
+    </div>
+  {/if}
+
   <div class="grid3 mt">
     <div class="field">
       <label>Allowance ({baseUnit})</label>
@@ -95,6 +186,26 @@
         <label>Split (0–1)</label>
         <input class="mono" value={connection.split} oninput={(event) => onPatch(connection.id, { split: event.currentTarget.value }, "split")} />
       </div>
+    {:else if connection.type === "polyline"}
+      <div class="field">
+        <label>Bend radius ({baseUnit})</label>
+        <input class="mono" placeholder="0" value={connection.bendRadius ?? ""} oninput={(event) => onPatch(connection.id, { bendRadius: event.currentTarget.value }, "bendRadius")} />
+      </div>
+    {:else if connection.type === "spline"}
+      <div class="field">
+        <label>Tension (0 loose – 1 tight)</label>
+        <input class="mono" value={connection.tension ?? "0.5"} oninput={(event) => onPatch(connection.id, { tension: event.currentTarget.value }, "tension")} />
+      </div>
+    {:else if connection.type === "arc"}
+      <div class="field">
+        <label>Radius ({baseUnit}, empty = half chord)</label>
+        <input
+          class="mono"
+          placeholder="auto (half distance)"
+          value={connection.arcRadius ?? ""}
+          oninput={(event) => onPatch(connection.id, { arcRadius: event.currentTarget.value }, "arcRadius")}
+        />
+      </div>
     {:else}
       <div></div>
     {/if}
@@ -103,6 +214,32 @@
       <input value={connection.label} placeholder="optional" oninput={(event) => onPatch(connection.id, { label: event.currentTarget.value }, "label")} />
     </div>
   </div>
+
+  {#if connection.type === "arc"}
+    <div class="grid2 mt">
+      <div class="field">
+        <label>Arc side</label>
+        <select
+          value={connection.arcSide ?? "left"}
+          onchange={(event) => onPatch(connection.id, { arcSide: event.currentTarget.value as "left" | "right" }, "arcSide")}
+        >
+          <option value="left">Left of travel</option>
+          <option value="right">Right of travel</option>
+        </select>
+      </div>
+      <div class="field">
+        <span class="field-label">Large arc (&gt; 180°)</span>
+        <label class="check" style="padding-top:5px">
+          <input
+            type="checkbox"
+            checked={connection.arcLarge ?? false}
+            onchange={(event) => onPatch(connection.id, { arcLarge: event.currentTarget.checked }, "arcLarge")}
+          /> use major arc when radius &gt; half chord
+        </label>
+      </div>
+    </div>
+  {/if}
+
   {#if connection.type !== "close"}
     <div class="grid3 mt">
       <div class="field">

@@ -63,16 +63,29 @@ export function createNotch(mode: "at" | "distance" = "at"): NotchDef {
   return { id: newId("notch"), mode, value: mode === "at" ? "0.5" : "0", label: "" };
 }
 
+const MULTI_POINT_CONNECTION_TYPES: ConnectionType[] = ["polyline", "spline", "arc3"];
+
+export function isMultiPointConnection(type: ConnectionType): boolean {
+  return MULTI_POINT_CONNECTION_TYPES.includes(type);
+}
+
 export function createConnection(type: ConnectionType, toPointId: string | null = null): ConnectionDef {
+  const target = type === "close" ? null : toPointId;
   return {
     id: newId("conn"),
     type,
-    toPointId: type === "close" ? null : toPointId,
+    toPointId: target,
+    toPointIds: isMultiPointConnection(type) ? (target ? [target] : []) : [],
     allowance: "0",
     cornerRadius: "",
     cornerAllowance: "",
     sag: type === "parabola" || type === "catenary" ? "1" : "",
     split: type === "biarc" ? "0.5" : "",
+    bendRadius: type === "polyline" ? "0" : "",
+    tension: type === "spline" ? "0.5" : "",
+    arcRadius: "",
+    arcSide: "left",
+    arcLarge: false,
     notches: [],
     fold: false,
     label: "",
@@ -174,6 +187,9 @@ export function duplicatePieceDefinition(piece: PieceDef, project: Project): Pie
   for (const conn of copy.connections) {
     conn.id = newId("conn");
     conn.toPointId = conn.toPointId ? (pointMap.get(conn.toPointId) ?? null) : null;
+    if (conn.toPointIds) {
+      conn.toPointIds = conn.toPointIds.map((id) => pointMap.get(id) ?? id);
+    }
     for (const notch of conn.notches) notch.id = newId("notch");
   }
   for (const hole of copy.holes) {

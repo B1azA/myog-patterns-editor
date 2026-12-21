@@ -54,6 +54,27 @@ describe("project mutations", () => {
     expect(createConnection("biarc", "p2").split).toBe("0.5");
     const close = createConnection("close", "p1");
     expect(close.toPointId).toBeNull();
+    expect(createConnection("arc", "p1")).toMatchObject({
+      type: "arc",
+      toPointId: "p1",
+      arcSide: "left",
+      arcLarge: false,
+      toPointIds: [],
+    });
+    expect(createConnection("polyline", "p1")).toMatchObject({
+      type: "polyline",
+      toPointIds: ["p1"],
+      bendRadius: "0",
+    });
+    expect(createConnection("spline", "p1")).toMatchObject({
+      type: "spline",
+      toPointIds: ["p1"],
+      tension: "0.5",
+    });
+    expect(createConnection("arc3", "p1")).toMatchObject({
+      type: "arc3",
+      toPointIds: ["p1"],
+    });
   });
 
   it("creates all operation kinds with usable defaults", () => {

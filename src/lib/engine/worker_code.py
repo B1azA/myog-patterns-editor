@@ -103,8 +103,14 @@ def _map_spec_path(path: str | None, piece: dict) -> str | None:
         "offset_side": "offsetSide",
         "on_fold": "onFold",
         "to": "toPointId",
+        "toPointId[": "toPointIds[",
         "params.sag": "sag",
         "params.split": "split",
+        "params.bend_radius": "bendRadius",
+        "params.tension": "tension",
+        "params.radius": "arcRadius",
+        "params.side": "arcSide",
+        "params.large_arc": "arcLarge",
     }
     text = path
     for old, new in field_names.items():
@@ -247,19 +253,90 @@ def _build_piece_spec(
             )
             continue
 
-        if kind not in ("line", "parabola", "catenary", "tangent_arc", "biarc"):
+        if kind in ("line", "parabola", "catenary", "tangent_arc", "biarc", "arc", "polyline", "spline", "arc3"):
+            pass
+        else:
             raise EditorError(f"Unknown connection type {kind!r}", path=_sub(cpath, "type"), code="validation")
-        target_id = conn.get("toPointId")
-        if not target_id:
-            raise EditorError("Choose a target point", path=_sub(cpath, "toPointId"), code="validation")
-        if target_id not in points_by_id:
-            raise EditorError("Target point does not exist", path=_sub(cpath, "toPointId"), code="validation")
+
         if c_allowance is not None and c_radius is None:
             raise EditorError(
                 "corner_allowance requires corner_radius",
                 path=_sub(cpath, "cornerAllowance"),
                 code="validation",
             )
+
+        if kind in ("polyline", "spline", "arc3"):
+            raw_ids = conn.get("toPointIds")
+            if not isinstance(raw_ids, list) or len(raw_ids) == 0:
+                fallback = conn.get("toPointId")
+                raw_ids = [fallback] if fallback else []
+            if len(raw_ids) == 0:
+                raise EditorError("Choose at least one target point", path=_sub(cpath, "toPointIds"), code="validation")
+            if kind == "arc3" and len(raw_ids) != 2:
+                raise EditorError(
+                    "Arc through 3 points needs exactly two target points",
+                    path=_sub(cpath, "toPointIds"),
+                    code="validation",
+                )
+            target_names = []
+            for target_index, target_id in enumerate(raw_ids):
+                if not isinstance(target_id, str) or target_id not in points_by_id:
+                    raise EditorError(
+                        "Target point does not exist",
+                        path=_sub(cpath, f"toPointIds[{target_index}]"),
+                        code="validation",
+                    )
+                target_names.append(points_by_id[target_id]["name"])
+            params = {}
+            if kind == "polyline":
+                bend = _num_expr(
+                    conn.get("bendRadius", "0"),
+                    scope,
+                    _sub(cpath, "bendRadius"),
+                    length=True,
+                    default="0",
+                )
+                if bend < 0:
+                    raise EditorError(
+                        "Bend radius must not be negative",
+                        path=_sub(cpath, "bendRadius"),
+                        code="validation",
+                    )
+                params["bend_radius"] = bend
+            elif kind == "spline":
+                tension = _num_expr(
+                    conn.get("tension", "0.5"),
+                    scope,
+                    _sub(cpath, "tension"),
+                    default="0.5",
+                )
+                if not 0.0 <= tension <= 1.0:
+                    raise EditorError(
+                        "Tension must be between 0 and 1",
+                        path=_sub(cpath, "tension"),
+                        code="validation",
+                    )
+                params["tension"] = tension
+            connections_spec.append(
+                {
+                    "type": kind,
+                    "to": target_names,
+                    "params": params,
+                    "allowance": allowance,
+                    "corner_radius": c_radius,
+                    "corner_allowance": c_allowance,
+                    "notches": notches_spec,
+                    "fold": fold,
+                    "label": label,
+                }
+            )
+            continue
+
+        target_id = conn.get("toPointId")
+        if not target_id:
+            raise EditorError("Choose a target point", path=_sub(cpath, "toPointId"), code="validation")
+        if target_id not in points_by_id:
+            raise EditorError("Target point does not exist", path=_sub(cpath, "toPointId"), code="validation")
         params = {}
         if kind in ("parabola", "catenary"):
             params["sag"] = _num_expr(conn.get("sag", ""), scope, _sub(cpath, "sag"), length=True, name="sag")
@@ -268,6 +345,14 @@ def _build_piece_spec(
             if not 0.0 < split < 1.0:
                 raise EditorError("split must be strictly between 0 and 1", path=_sub(cpath, "split"), code="validation")
             params["split"] = split
+        elif kind == "arc":
+            radius = _optional_num_expr(conn.get("arcRadius", ""), scope, _sub(cpath, "arcRadius"), length=True)
+            if radius is not None and radius <= 0.0:
+                raise EditorError("Arc radius must be positive", path=_sub(cpath, "arcRadius"), code="validation")
+            side = conn.get("arcSide") or "left"
+            if side not in ("left", "right"):
+                raise EditorError("Arc side must be left or right", path=_sub(cpath, "arcSide"), code="validation")
+            params = {"radius": radius, "side": side, "large_arc": bool(conn.get("arcLarge", False))}
         connections_spec.append(
             {
                 "type": kind,

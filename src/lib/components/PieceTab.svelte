@@ -1,7 +1,12 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { app } from "../state/app.svelte";
-  import { CONNECTION_TYPES, connectionTitle } from "../connections";
+  import {
+    CONNECTION_TYPES,
+    connectionTargetIds,
+    connectionTitle,
+    finalConnectionTargetId,
+  } from "../connections";
   import { hasOpenModal, isEditableTarget } from "../shortcuts";
   import ConnectionEditor from "./ConnectionEditor.svelte";
   import * as mut from "../project/mutations";
@@ -50,6 +55,7 @@
   let connectionType = $state<ConnectionType>("line");
   let connectionMode = $state(false);
   let connectionDialogId = $state<string | null>(null);
+  let activeMultiConnectionId = $state<string | null>(null);
   let newOperationType = $state<OperationType>("add_notch");
   let ghost = $state<{
     pointId: string;
@@ -98,6 +104,11 @@
   const displayUnit = $derived(app.project.displayUnit);
   const scale = $derived(view.zoom * baseFactor);
 
+  $effect(() => {
+    void connectionType;
+    activeMultiConnectionId = null;
+  });
+
   const displayWorldPoints = $derived.by<WorldPoint[]>(() =>
     ghost ? worldPoints.map((point) => (point.id === ghost!.pointId ? { ...point, x: ghost!.x, y: ghost!.y } : point)) : worldPoints,
   );
@@ -112,7 +123,8 @@
     if (!piece) return null;
     let target: string | null = null;
     for (const connection of piece.connections) {
-      target = connection.type === "close" ? piece.start.pointId : connection.toPointId;
+      target =
+        connection.type === "close" ? piece.start.pointId : finalConnectionTargetId(connection);
     }
     return target;
   });
@@ -124,14 +136,17 @@
     if (!showSketch) return segments;
     let current: WorldPoint | null = startPoint;
     for (const connection of piece.connections) {
-      const target =
-        connection.type === "close"
-          ? startPoint
-          : (displayWorldPoints.find((item) => item.id === connection.toPointId) ?? null);
-      if (current && target) {
-        segments.push({ x1: current.x, y1: current.y, x2: target.x, y2: target.y });
+      const targetIds =
+        connection.type === "close" ? [piece.start.pointId] : connectionTargetIds(connection);
+      for (const targetId of targetIds) {
+        const target = targetId
+          ? (displayWorldPoints.find((item) => item.id === targetId) ?? null)
+          : null;
+        if (current && target) {
+          segments.push({ x1: current.x, y1: current.y, x2: target.x, y2: target.y });
+        }
+        current = target;
       }
-      current = target;
     }
     return segments;
   });
@@ -213,8 +228,7 @@
   );
   const dialogTitle = $derived.by(() => {
     if (!piece || !dialogConnection || dialogIndex < 0) return "Connection parameters";
-    const target = piece.points.find((item) => item.id === dialogConnection.toPointId);
-    return connectionTitle(dialogIndex, dialogConnection, target, evaluation?.edges[dialogIndex]?.letter);
+    return connectionTitle(dialogIndex, dialogConnection, piece.points, evaluation?.edges[dialogIndex]?.letter);
   });
 
   const sketchViews = $derived.by(() =>
@@ -422,6 +436,7 @@
       selectedPointId = null;
       connectionMode = false;
       connectionDialogId = null;
+      activeMultiConnectionId = null;
       if (nudgeTimer) {
         clearTimeout(nudgeTimer);
         nudgeTimer = null;
@@ -611,7 +626,13 @@
   }
 
   function pointIsReferenced(target: PieceDef, id: string): boolean {
-    return target.start.pointId === id || target.connections.some((connection) => connection.toPointId === id);
+    return (
+      target.start.pointId === id ||
+      target.connections.some((connection) => {
+        const ids = connectionTargetIds(connection);
+        return ids.includes(id) || connection.toPointId === id;
+      })
+    );
   }
 
   function removePoint(id: string): void {
@@ -650,22 +671,92 @@
     }
   }
 
+  function addConnectionInDraft(
+    draft: PieceDef,
+    type: ConnectionType,
+    targetId: string,
+  ): { connectionId: string | null; appended: boolean; finished: boolean; duplicate: boolean } {
+    if (!mut.isMultiPointConnection(type)) {
+      const created = mut.createConnection(type, type === "close" ? null : targetId);
+      draft.connections.push(created);
+      return { connectionId: created.id, appended: false, finished: false, duplicate: false };
+    }
+    const last = draft.connections[draft.connections.length - 1];
+    const lastIds = last ? connectionTargetIds(last) : [];
+    if (
+      last &&
+      last.id === activeMultiConnectionId &&
+      last.type === type &&
+      !(type === "arc3" && lastIds.length >= 2)
+    ) {
+      if (lastIds[lastIds.length - 1] === targetId) {
+        return { connectionId: last.id, appended: false, finished: false, duplicate: true };
+      }
+      const nextIds = [...lastIds, targetId];
+      last.toPointIds = nextIds;
+      last.toPointId = targetId;
+      return {
+        connectionId: last.id,
+        appended: true,
+        finished: type === "arc3" && nextIds.length >= 2,
+        duplicate: false,
+      };
+    }
+    const created = mut.createConnection(type, targetId);
+    draft.connections.push(created);
+    return { connectionId: created.id, appended: false, finished: false, duplicate: false };
+  }
+
+  function applyConnectionResult(
+    type: ConnectionType,
+    result: { connectionId: string | null; appended: boolean; finished: boolean; duplicate: boolean },
+  ): void {
+    if (result.duplicate) {
+      app.notify("This point is already the last target of the current connection.", "info");
+      return;
+    }
+    if (!mut.isMultiPointConnection(type)) {
+      activeMultiConnectionId = null;
+      return;
+    }
+    if (result.finished) {
+      activeMultiConnectionId = null;
+      return;
+    }
+    if (!result.appended && result.connectionId) {
+      activeMultiConnectionId = result.connectionId;
+    }
+  }
+
   function addConnectionToTarget(targetId: string | null): void {
+    if (!piece) return;
     const type = connectionType;
+    if (type !== "close" && !targetId) return;
+    let result = {
+      connectionId: null as string | null,
+      appended: false,
+      finished: false,
+      duplicate: false,
+    };
     editPiece((draft) => {
-      draft.connections.push(mut.createConnection(type, type === "close" ? null : targetId));
+      result = addConnectionInDraft(draft, type, targetId ?? "");
     });
+    applyConnectionResult(type, result);
   }
 
   function toggleAddPointMode(): void {
     addPointMode = !addPointMode;
-    if (addPointMode) connectionMode = false;
+    if (addPointMode) {
+      connectionMode = false;
+      activeMultiConnectionId = null;
+    }
   }
 
   function toggleConnectionMode(): void {
     if (!piece) return;
     if (connectionMode) {
       connectionMode = false;
+      activeMultiConnectionId = null;
       return;
     }
     if (piece.points.length === 0) {
@@ -674,6 +765,7 @@
     }
     connectionMode = true;
     addPointMode = false;
+    activeMultiConnectionId = null;
   }
 
   function cycleConnectionType(delta: number): void {
@@ -723,19 +815,29 @@
       if (connectionType === "close") return;
       const coords = clientToBase(event.clientX, event.clientY);
       const type = connectionType;
-      let createdId: string | null = null;
+      let createdPointId: string | null = null;
+      let result = {
+        connectionId: null as string | null,
+        appended: false,
+        finished: false,
+        duplicate: false,
+      };
       editPiece((draft) => {
         const created = mut.createPoint(draft, cleanNumber(coords.x), cleanNumber(coords.y));
         draft.points.push(created);
         if (!draft.start.pointId || !draft.points.some((point) => point.id === draft.start.pointId)) {
           draft.start.pointId = created.id;
         }
-        createdId = created.id;
-        draft.connections.push(mut.createConnection(type, created.id));
+        createdPointId = created.id;
+        result = addConnectionInDraft(draft, type, created.id);
       });
-      if (createdId) {
-        selectedPointId = createdId;
-        app.notify("Point created and connection added.", "info");
+      applyConnectionResult(type, result);
+      if (createdPointId) {
+        selectedPointId = createdPointId;
+        app.notify(
+          result.appended ? "Point created and added to the current connection." : "Point created and connection added.",
+          "info",
+        );
       }
       return;
     }
@@ -934,6 +1036,7 @@
       let handled = false;
       if (connectionMode) {
         connectionMode = false;
+        activeMultiConnectionId = null;
         handled = true;
       }
       if (addPointMode) {
@@ -1003,6 +1106,13 @@
       return;
     }
 
+    if (key === "Enter" && connectionMode && activeMultiConnectionId) {
+      event.preventDefault();
+      activeMultiConnectionId = null;
+      app.notify("Connection finished. Click another point to start a new one.", "info");
+      return;
+    }
+
     const directions: Record<string, [number, number]> = {
       ArrowLeft: [-1, 0],
       ArrowRight: [1, 0],
@@ -1047,11 +1157,11 @@
     }
     // Use the physical key code so digits work on layouts where a digit
     // requires Shift (e.g. Czech) as well as on English keyboards and numpads.
-    const digitMatch = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
-    const digitValue = digitMatch ? Number(digitMatch[1]) : /^[1-9]$/.test(key) ? Number(key) : null;
+    const digitMatch = /^(?:Digit|Numpad)([0-9])$/.exec(event.code);
+    const digitValue = digitMatch ? Number(digitMatch[1]) : /^[0-9]$/.test(key) ? Number(key) : null;
     if (plain && digitValue !== null) {
-      const index = digitValue - 1;
-      if (index < CONNECTION_TYPES.length) {
+      const index = digitValue === 0 ? CONNECTION_TYPES.length - 1 : digitValue - 1;
+      if (index >= 0 && index < CONNECTION_TYPES.length) {
         event.preventDefault();
         selectConnectionType(index);
         return;
@@ -1103,17 +1213,40 @@
     editPiece((draft) => {
       const connection = draft.connections.find((item) => item.id === id);
       if (!connection) return;
+      const existingTargets = connectionTargetIds(connection);
+      const previousType = connection.type;
       connection.type = type;
       if (type === "close") {
         connection.toPointId = null;
+        connection.toPointIds = [];
         connection.cornerRadius = "";
         connection.cornerAllowance = "";
         connection.sag = "";
         connection.split = "";
       } else {
+        if (mut.isMultiPointConnection(type)) {
+          let nextTargets = existingTargets;
+          if (type === "arc3" && nextTargets.length > 2) nextTargets = nextTargets.slice(0, 2);
+          connection.toPointIds = nextTargets;
+          connection.toPointId = nextTargets.length > 0 ? nextTargets[nextTargets.length - 1] : null;
+          if (type === "polyline" && !(connection.bendRadius ?? "").trim()) connection.bendRadius = "0";
+          if (type === "spline" && !(connection.tension ?? "").trim()) connection.tension = "0.5";
+        } else {
+          const finalTarget = existingTargets.length > 0
+            ? existingTargets[existingTargets.length - 1]
+            : connection.toPointId;
+          connection.toPointId = finalTarget ?? null;
+          connection.toPointIds = [];
+          if (type === "arc") {
+            if (!connection.arcSide) connection.arcSide = "left";
+            if (connection.arcLarge === undefined) connection.arcLarge = false;
+            if (connection.arcRadius === undefined) connection.arcRadius = "";
+          }
+        }
         if ((type === "parabola" || type === "catenary") && !connection.sag.trim()) connection.sag = "1";
         if (type === "biarc" && !connection.split.trim()) connection.split = "0.5";
       }
+      if (id === activeMultiConnectionId && previousType !== type) activeMultiConnectionId = null;
     });
   }
 
@@ -1122,6 +1255,7 @@
       draft.connections = draft.connections.filter((item) => item.id !== id);
     });
     if (connectionDialogId === id) connectionDialogId = null;
+    if (activeMultiConnectionId === id) activeMultiConnectionId = null;
   }
 
   function moveConnection(index: number, delta: number): void {
@@ -1442,7 +1576,7 @@
       >
         {addPointMode ? "Adding points…" : "+ Add point"}
       </button>
-      <select bind:value={connectionType} aria-label="Connection type" style="min-width:150px" title="Connection type (T / Shift+T cycles, 1–6 chooses directly)">
+      <select bind:value={connectionType} aria-label="Connection type" style="min-width:190px" title="Connection type (T / Shift+T cycles, 1–9 and 0 = Close choose directly)">
         {#each CONNECTION_TYPES as option (option.value)}
           <option value={option.value}>{option.label}</option>
         {/each}
@@ -1453,7 +1587,7 @@
         onclick={toggleConnectionMode}
         disabled={!piece}
         aria-pressed={connectionMode}
-        title="Stays active so you can click several target points (C; click again or press Esc to stop)"
+        title="Stays active so you can click several target points (C; multi-point curves extend the current connection, Enter finishes it, Esc stops)"
       >
         Add connection
       </button>
@@ -1610,9 +1744,13 @@
         {#if piece}
           <div class="stage-note">
             {#if connectionMode}
-              {connectionType === "close"
-                ? "Connection mode: close — click a point to close · Esc stops"
-                : `Connection mode: ${connectionType} — click target points or empty canvas · Esc stops`}
+              {#if connectionType === "close"}
+                Connection mode: close — click a point to close · Esc stops
+              {:else if mut.isMultiPointConnection(connectionType)}
+                {connectionType}{connectionType === "arc3" ? " (pick 2 points)" : ""}: click points to add to the current connection{activeMultiConnectionId ? " · Enter finishes the curve" : ""} · Esc stops
+              {:else}
+                Connection mode: {connectionType} — click target points or empty canvas · Esc stops
+              {/if}
             {:else if addPointMode}
               Add point mode: click empty canvas to add points · Esc stops
             {:else}

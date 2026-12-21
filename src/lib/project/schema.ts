@@ -16,7 +16,7 @@ const colorString = z.string().min(1, "Color must not be empty");
 const unitSchema = z.enum(["mm", "cm", "in"]);
 const axisSchema = z.enum(["x", "y"]);
 const joinStyleSchema = z.enum(["miter", "bevel", "round"]);
-const connectionTypeSchema = z.enum(["line", "parabola", "catenary", "tangent_arc", "biarc", "close"]);
+const connectionTypeSchema = z.enum(["line", "parabola", "catenary", "tangent_arc", "biarc", "arc", "polyline", "spline", "arc3", "close"]);
 const anchorSchema = z.enum(["start", "middle", "end"]);
 
 const variableSchema = z
@@ -50,11 +50,17 @@ const connectionSchema = z
     id: z.string().min(1),
     type: connectionTypeSchema,
     toPointId: z.string().nullable(),
+    toPointIds: z.array(z.string().min(1)).optional(),
     allowance: z.string(),
     cornerRadius: z.string(),
     cornerAllowance: z.string(),
     sag: z.string(),
     split: z.string(),
+    bendRadius: z.string().optional(),
+    tension: z.string().optional(),
+    arcRadius: z.string().optional(),
+    arcSide: z.enum(["left", "right"]).optional(),
+    arcLarge: z.boolean().optional(),
     notches: z.array(notchSchema),
     fold: z.boolean(),
     label: z.string(),
@@ -361,6 +367,11 @@ export function crossReferenceErrors(project: Project): string[] {
     for (const connection of piece.connections) {
       if (connection.toPointId !== null && !pointIds.has(connection.toPointId)) {
         errors.push(`${base}.connections.${connection.id}.toPointId: references missing point "${connection.toPointId}"`);
+      }
+      for (const targetId of connection.toPointIds ?? []) {
+        if (!pointIds.has(targetId)) {
+          errors.push(`${base}.connections.${connection.id}.toPointIds: references missing point "${targetId}"`);
+        }
       }
     }
     for (const hole of piece.holes) {

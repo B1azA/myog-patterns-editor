@@ -46,7 +46,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["C"], label: "Toggle Add connection mode" },
       { keys: ["T"], label: "Next connection type" },
       { keys: ["Shift", "T"], label: "Previous connection type" },
-      { keys: ["1", "–", "6"], label: "Choose connection type directly" },
+      { keys: ["1", "–", "9", "0"], label: "Choose connection type directly (0 = Close)" },
       { keys: ["Shift", "N"], label: "New blank piece" },
       { keys: ["Shift", "D"], label: "Duplicate selected piece" },
       { keys: ["Shift", "A"], label: "Add free annotation" },

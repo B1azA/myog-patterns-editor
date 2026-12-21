@@ -3,7 +3,17 @@ export const PROJECT_VERSION = 1;
 export const PROJECT_EXTENSION = ".myogproj";
 
 export type Unit = "mm" | "cm" | "in";
-export type ConnectionType = "line" | "parabola" | "catenary" | "tangent_arc" | "biarc" | "close";
+export type ConnectionType =
+  | "line"
+  | "parabola"
+  | "catenary"
+  | "tangent_arc"
+  | "biarc"
+  | "arc"
+  | "polyline"
+  | "spline"
+  | "arc3"
+  | "close";
 export type JoinStyle = "miter" | "bevel" | "round";
 export type OffsetSide = "left" | "right";
 export type Grainline = "vertical" | "horizontal";
@@ -34,11 +44,18 @@ export interface ConnectionDef {
   id: string;
   type: ConnectionType;
   toPointId: string | null;
+  /** Ordered target points for multi-point connection types (polyline, spline, arc3). */
+  toPointIds?: string[];
   allowance: string;
   cornerRadius: string;
   cornerAllowance: string;
   sag: string;
   split: string;
+  bendRadius?: string;
+  tension?: string;
+  arcRadius?: string;
+  arcSide?: "left" | "right";
+  arcLarge?: boolean;
   notches: NotchDef[];
   fold: boolean;
   label: string;

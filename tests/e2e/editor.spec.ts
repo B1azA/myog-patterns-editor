@@ -1341,6 +1341,143 @@ test("fabric roll: fixed 150 cm outline and piece-to-piece snapping with guides"
     .toBeCloseTo(0, 4);
 });
 
+test("piece spline keeps multiple clicked points in one connection and edits waypoints in the dialog", async ({ page }) => {
+  await openApp(page);
+  await addRectanglePoints(page);
+  const points = section(page, "Points");
+  const connections = section(page, "Connections");
+  const handles = page.locator("svg.overlay g.point-handle");
+  await page.locator("#start-point").selectOption({ label: "1" });
+  await page.getByLabel("Connection type").selectOption("spline");
+  await page.getByRole("button", { name: "Add connection", exact: true }).click();
+  for (const index of [1, 2, 3]) {
+    const box = await handles.nth(index).boundingBox();
+    if (!box) throw new Error("Point handle missing");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
+  await expect(connections.locator(".card")).toHaveCount(1);
+  await expect(connections.locator(".card-title").first()).toHaveText("#1 A · spline → 2, 3, 4");
+  await expect(connections.locator(".card").first()).toContainText("2 → 3 → 4");
+  // Enter finishes the current curve while staying in connection mode.
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Connection type").selectOption("close");
+  const startBox = await handles.nth(0).boundingBox();
+  if (!startBox) throw new Error("Start handle missing");
+  await page.mouse.click(startBox.x + startBox.width / 2, startBox.y + startBox.height / 2);
+  await expect(connections.locator(".card")).toHaveCount(2);
+  await expect(connections.locator(".card-title").nth(1)).toHaveText("#2 B · close");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await page.keyboard.press("Escape");
+
+  // Double-click the spline edge to edit its waypoints and tension.
+  await page.locator(".connection-hit").first().dispatchEvent("dblclick");
+  const dialog = page.locator(".connection-modal");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".modal-head h2")).toHaveText("#1 A · spline → 2, 3, 4");
+  await dialog.locator('button[title="Remove waypoint"]').last().click();
+  await expect(dialog.locator(".modal-head h2")).toHaveText("#1 A · spline → 2, 3");
+  await expect(connections.locator(".card-title").first()).toHaveText("#1 A · spline → 2, 3");
+  const tension = dialog.locator(".grid3 input.mono").nth(1);
+  await expect(tension).toHaveValue("0.5");
+  await tension.fill("0.8");
+  await expect(tension).toHaveValue("0.8");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});
+
+test("piece polyline uses rounded internal bends and remains one connection", async ({ page }) => {
+  await openApp(page);
+  await addRectanglePoints(page);
+  const connections = section(page, "Connections");
+  const handles = page.locator("svg.overlay g.point-handle");
+  await page.locator("#start-point").selectOption({ label: "1" });
+  await page.getByLabel("Connection type").selectOption("polyline");
+  await page.getByRole("button", { name: "Add connection", exact: true }).click();
+  for (const index of [1, 2, 3]) {
+    const box = await handles.nth(index).boundingBox();
+    if (!box) throw new Error("Point handle missing");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
+  await expect(connections.locator(".card")).toHaveCount(1);
+  await expect(connections.locator(".card-title").first()).toHaveText("#1 A · polyline → 2, 3, 4");
+  const firstCard = connections.locator(".card").first();
+  const bendRadius = firstCard.locator(".grid3 input.mono").nth(1);
+  await expect(bendRadius).toHaveValue("0");
+  await bendRadius.fill("2");
+  await expect(bendRadius).toHaveValue("2");
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Connection type").selectOption("close");
+  const startBox = await handles.nth(0).boundingBox();
+  if (!startBox) throw new Error("Start handle missing");
+  await page.mouse.click(startBox.x + startBox.width / 2, startBox.y + startBox.height / 2);
+  await expect(connections.locator(".card")).toHaveCount(2);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+});
+
+test("piece arc3 accumulates exactly two waypoints and arc uses an auto or explicit radius", async ({ page }) => {
+  await openApp(page);
+  await addRectanglePoints(page);
+  const connections = section(page, "Connections");
+  const handles = page.locator("svg.overlay g.point-handle");
+  await page.locator("#start-point").selectOption({ label: "1" });
+  await page.getByLabel("Connection type").selectOption("arc3");
+  await page.getByRole("button", { name: "Add connection", exact: true }).click();
+  const clickHandle = async (index: number) => {
+    const box = await handles.nth(index).boundingBox();
+    if (!box) throw new Error("Point handle missing");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  await clickHandle(1);
+  await expect(connections.locator(".card")).toHaveCount(1);
+  await expect(connections.locator(".card-title").first()).toHaveText("#1 A · arc3 → 2");
+  await clickHandle(2);
+  await expect(connections.locator(".card-title").first()).toHaveText("#1 A · arc3 → 2, 3");
+  // arc3 auto-finishes after the second waypoint, so the next click starts a new connection.
+  await clickHandle(3);
+  await expect(connections.locator(".card")).toHaveCount(2);
+  await expect(connections.locator(".card-title").nth(1)).toHaveText("#2 B · arc3 → 4");
+  await clickHandle(0);
+  await expect(connections.locator(".card-title").nth(1)).toHaveText("#2 B · arc3 → 4, 1");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await page.keyboard.press("Escape");
+
+  // Start a fresh piece for radius-controlled arcs.
+  await page.locator("aside.panel").first().getByRole("button", { name: "+ New", exact: true }).click();
+  await addRectanglePoints(page);
+  await page.locator("#start-point").selectOption({ label: "1" });
+  await page.getByLabel("Connection type").selectOption("arc");
+  await page.getByRole("button", { name: "Add connection", exact: true }).click();
+  await clickHandle(1);
+  await clickHandle(2);
+  await clickHandle(3);
+  await page.getByLabel("Connection type").selectOption("close");
+  await clickHandle(0);
+  await expect(connections.locator(".card-title")).toHaveText([
+    "#1 A · arc → 2",
+    "#2 B · arc → 3",
+    "#3 C · arc → 4",
+    "#4 D · close",
+  ]);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await page.keyboard.press("Escape");
+
+  const firstCard = connections.locator(".card").first();
+  const arcRadius = firstCard.locator(".grid3 input.mono").nth(1);
+  await expect(arcRadius).toHaveAttribute("placeholder", "auto (half distance)");
+  await expect(arcRadius).toHaveValue("");
+  await arcRadius.fill("0.1");
+  await expect(pieceBadge(page)).toHaveText("invalid");
+  await expect(page.locator(".error-box").first()).toContainText(/radius|half/i);
+  await arcRadius.fill("");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+  // Explicit radius and side are accepted.
+  await arcRadius.fill("20");
+  await firstCard.locator("select").nth(2).selectOption("right");
+  await expect(pieceBadge(page)).toHaveText("valid");
+});
+
 test("project files: save, new, load, validation errors and autosave restore", async ({ page }) => {
   await openApp(page);
   await buildRectanglePiece(page);
