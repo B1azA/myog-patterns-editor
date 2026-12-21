@@ -366,6 +366,10 @@ export interface SheetPlacementEval {
   widthMm: number;
   heightMm: number;
   label: string;
+  /** Local cut polygons (outer + holes) in millimetres relative to the instance bbox. */
+  cutPathsMm?: [number, number][][];
+  /** Local points determining the transformed bounds (for rotation previews). */
+  boundsPointsMm?: [number, number][];
 }
 
 export interface SheetEval {
@@ -397,6 +401,10 @@ export interface RollPlacementEval {
   rotation: number;
   mirror: boolean;
   grainline: Grainline | null;
+  /** Local cut polygons (outer + holes) in millimetres relative to the placement bbox. */
+  cutPathsMm?: [number, number][][];
+  /** Local points determining the transformed bounds (for rotation previews). */
+  boundsPointsMm?: [number, number][];
 }
 
 export interface RollEval {

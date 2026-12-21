@@ -4,6 +4,7 @@
   import { hasOpenModal, isEditableTarget } from "../shortcuts";
   import * as mut from "../project/mutations";
   import { buildScreenGrid, clampValue } from "../canvas/grid";
+  import { buildRotationGhostShape } from "../canvas/shape";
   import { formatArea, formatLength, formatPercent, roundClean, unitFactor } from "../units";
   import type { RollEval, RollPlacement, RollPlacementEval, RollState } from "../project/types";
 
@@ -175,6 +176,20 @@
         rotationLabel: "",
       };
     }
+    const delta = ghost.rotation - ghost.startRotation;
+    const shape = buildRotationGhostShape(
+      {
+        lowX: ghost.x,
+        lowY: ghost.y,
+        widthMm: ghost.baseWidthMm,
+        heightMm: ghost.baseHeightMm,
+        cutPathsMm: placement?.cutPathsMm,
+        boundsPointsMm: placement?.boundsPointsMm,
+      },
+      delta,
+      worldToScreenX,
+      worldToScreenY,
+    );
     return {
       mode: "rotate" as const,
       label,
@@ -184,8 +199,9 @@
       sh: ghost.baseHeightMm * view.zoom,
       centerSx: worldToScreenX(ghost.centerX),
       centerSy: worldToScreenY(ghost.centerY),
-      angle: ghost.rotation - ghost.startRotation,
+      angle: delta,
       rotationLabel: `${roundClean(ghost.rotation, 1)}°`,
+      shape,
     };
   });
 
@@ -1369,21 +1385,18 @@
               </g>
             {:else}
               <g pointer-events="none">
-                <g transform={`rotate(${ghostView.angle} ${ghostView.centerSx} ${ghostView.centerSy})`}>
-                  <rect
-                    x={ghostView.centerSx - ghostView.sw / 2}
-                    y={ghostView.centerSy - ghostView.sh / 2}
-                    width={ghostView.sw}
-                    height={ghostView.sh}
-                    fill="var(--ghost-fill)"
-                    stroke="var(--ghost-stroke)"
-                    stroke-width="2"
-                    stroke-dasharray="6,4"
-                  />
-                </g>
+                <path
+                  class="rotation-ghost-shape"
+                  d={ghostView.shape.d}
+                  fill="var(--ghost-fill)"
+                  fill-rule="evenodd"
+                  stroke="var(--ghost-stroke)"
+                  stroke-width="1.8"
+                  stroke-linejoin="round"
+                />
                 <text
-                  x={ghostView.centerSx}
-                  y={ghostView.centerSy - Math.max(ghostView.sw, ghostView.sh) / 2 - 12}
+                  x={ghostView.shape.x + ghostView.shape.width / 2}
+                  y={ghostView.shape.y - 8}
                   text-anchor="middle"
                   font-size="12.5"
                   font-weight="700"

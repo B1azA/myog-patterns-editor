@@ -599,6 +599,47 @@ def _build_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id: d
     return result, info
 
 
+def _local_cut_paths_mm(result, low) -> list[list[list[float]]]:
+    """Cut polygons (outer + holes) in millimetres relative to the transformed bounds low."""
+    low_x = float(low[0])
+    low_y = float(low[1])
+    paths = [result.cut, *[hole.cut for hole in result.holes]]
+    return [
+        [[round(float(x) - low_x, 2), round(float(y) - low_y, 2)] for x, y in path]
+        for path in paths
+    ]
+
+
+def _annotation_corners_mm(annotation):
+    width = max(len(annotation.text), 1) * float(annotation.size) * 0.62
+    if annotation.anchor == "middle":
+        x0, x1 = -0.5 * width, 0.5 * width
+    elif annotation.anchor == "end":
+        x0, x1 = -width, 0.0
+    else:
+        x0, x1 = 0.0, width
+    y0, y1 = -0.8 * float(annotation.size), 0.25 * float(annotation.size)
+    corners = np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=float)
+    angle = math.radians(float(annotation.rotation))
+    cosine, sine = math.cos(angle), math.sin(angle)
+    rotate = np.array([[cosine, -sine], [sine, cosine]], dtype=float)
+    return np.asarray(annotation.point, dtype=float) + corners @ rotate.T
+
+
+def _local_bounds_points_mm(result, low) -> list[list[float]]:
+    """Points that determine the transformed piece bounding box (for rotation previews)."""
+    low_x = float(low[0])
+    low_y = float(low[1])
+    points: list[list[float]] = []
+    for array in (result.cut, result.stitch):
+        for x, y in array:
+            points.append([round(float(x) - low_x, 2), round(float(y) - low_y, 2)])
+    for annotation in result.annotations:
+        for x, y in _annotation_corners_mm(annotation):
+            points.append([round(float(x) - low_x, 2), round(float(y) - low_y, 2)])
+    return points
+
+
 def _edges_json(result) -> list[dict]:
     return [
         {
@@ -991,6 +1032,8 @@ def evaluate_sheet(payload: dict) -> dict:
                 "widthMm": float(high[0] - low[0]),
                 "heightMm": float(high[1] - low[1]),
                 "label": instance["label"],
+                "cutPathsMm": _local_cut_paths_mm(item.result, item.result.bounds[0]),
+                "boundsPointsMm": _local_bounds_points_mm(item.result, item.result.bounds[0]),
             }
         )
     sheet_area = float(sheet_w) * float(sheet_h)
@@ -1122,6 +1165,8 @@ def _roll_eval_from_data(project: dict, roll: dict, layout, placements, errors, 
                 "rotation": float(fp.rotation),
                 "mirror": bool(fp.mirror),
                 "grainline": fp.original.grainline,
+                "cutPathsMm": _local_cut_paths_mm(fp.result, fp.result.bounds[0]),
+                "boundsPointsMm": _local_bounds_points_mm(fp.result, fp.result.bounds[0]),
             }
         )
     return {

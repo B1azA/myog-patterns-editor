@@ -693,6 +693,10 @@ test("piece ghost: drag and rapid nudges are optimistic, single undo step and Es
 test("sheet: ghost movement and rotation, negative coordinates and all-side growth", async ({ page }) => {
   await openApp(page);
   await buildRectanglePiece(page);
+  // Add a hole so the rotation ghost must show the real cut shape, not just a rectangle.
+  const holes = await openSection(page, "Holes");
+  await holes.getByRole("button", { name: "+ Polygon hole" }).click();
+  await expect(pieceBadge(page)).toHaveText("valid");
   await page.getByRole("button", { name: /^Sheet/ }).click();
   await page.getByRole("button", { name: "+ First piece" }).click();
   await page.getByRole("button", { name: "+ First piece" }).click();
@@ -816,12 +820,17 @@ test("sheet: ghost movement and rotation, negative coordinates and all-side grow
   await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
   await page.mouse.down();
   await page.mouse.move(handleBox.x + handleBox.width / 2 + 90, handleBox.y + handleBox.height / 2 + 30, { steps: 6 });
-  await expect(ghostRect).toHaveCount(1);
+  const rotationGhost = page.locator("svg.overlay path.rotation-ghost-shape");
+  await expect(rotationGhost).toHaveCount(1);
+  await expect(rotationGhost).toHaveAttribute("fill-rule", "evenodd");
+  await expect(rotationGhost).toHaveAttribute("stroke", "var(--ghost-stroke)");
+  // Outer contour + hole = two closed subpaths in the real piece shape.
+  expect(((await rotationGhost.getAttribute("d")) ?? "").match(/M/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
   await expect(preview).toHaveClass(/stale/);
   expect(Number(await rotationInput.inputValue())).toBeCloseTo(rotationBefore, 4);
   await page.mouse.up();
   await expect.poll(async () => Number(await rotationInput.inputValue())).not.toBeCloseTo(rotationBefore, 4);
-  await expect(ghostRect).toHaveCount(0);
+  await expect(rotationGhost).toHaveCount(0);
   await expect(page.locator(".error-box")).toHaveCount(0);
 });
 
@@ -910,12 +919,14 @@ test("fabric roll: ghost drag and nudge, Escape cancel, clamping and rapid steps
   await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
   await page.mouse.down();
   await page.mouse.move(handleBox.x + handleBox.width / 2 + 90, handleBox.y + handleBox.height / 2 + 30, { steps: 6 });
-  await expect(ghostRect).toHaveCount(1);
+  const rotationGhost = page.locator("svg.overlay path.rotation-ghost-shape");
+  await expect(rotationGhost).toHaveCount(1);
+  await expect(rotationGhost).toHaveAttribute("fill-rule", "evenodd");
   await expect(preview).toHaveClass(/stale/);
   expect(Number(await rotationInput.inputValue())).toBeCloseTo(rotationStart, 4);
   await page.mouse.up();
   await expect.poll(async () => Number(await rotationInput.inputValue())).not.toBeCloseTo(rotationStart, 4);
-  await expect(ghostRect).toHaveCount(0);
+  await expect(rotationGhost).toHaveCount(0);
 
   // Numeric cells step from the live DOM value.
   await placementY.focus();
