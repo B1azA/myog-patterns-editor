@@ -188,6 +188,8 @@ export interface PieceSettings {
   miterLimit: string;
   tolerance: string;
   offsetSide: OffsetSide;
+  /** Extend adjacent offset lines to their miter intersection even if allowances differ. */
+  miterUnequalAllowances: boolean;
 }
 
 export interface PieceMetadata {

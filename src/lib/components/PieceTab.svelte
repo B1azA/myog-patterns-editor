@@ -32,6 +32,11 @@
   } from "../hints";
   import * as mut from "../project/mutations";
   import type { EditOptions } from "../state/app.svelte";
+  import {
+    isValidVariableName,
+    renameGlobalVariableReferences,
+    renameLocalVariableReferences,
+  } from "../expressionRename";
   import { cleanNumber, formatLength, roundClean, unitFactor } from "../units";
   import type {
     ConnectionDef,
@@ -55,6 +60,8 @@
   const DRAG_EDGE_INSET = 12; // px
   const REVEAL_PAD = 28; // px
 
+  const lastValidGlobalNames = new Map<string, string>();
+  const lastValidLocalNames = new Map<string, string>();
   let stageEl: HTMLDivElement | undefined = $state();
   let previewLayer: HTMLDivElement | undefined = $state();
   let overlaySvg: SVGSVGElement | undefined = $state();
@@ -682,6 +689,29 @@
 
   function patchGlobalVariable(id: string, patch: Partial<{ name: string; expression: string }>): void {
     const key = Object.keys(patch)[0] ?? "value";
+    if (patch.name !== undefined) {
+      const nextName = patch.name;
+      const current = app.project.variables.find((item) => item.id === id);
+      const previous =
+        lastValidGlobalNames.get(id) ??
+        (current && isValidVariableName(current.name) ? current.name : "");
+      const valid =
+        isValidVariableName(nextName) &&
+        !app.project.variables.some((item) => item.id !== id && item.name === nextName);
+      app.edit(
+        (draft) => {
+          const variable = draft.variables.find((item) => item.id === id);
+          if (!variable) return;
+          if (valid && previous && previous !== nextName) {
+            renameGlobalVariableReferences(draft, previous, nextName);
+          }
+          Object.assign(variable, patch);
+        },
+        { coalesce: `global-var:${id}:name` },
+      );
+      if (valid) lastValidGlobalNames.set(id, nextName);
+      return;
+    }
     app.edit(
       (draft) => {
         const variable = draft.variables.find((item) => item.id === id);
@@ -692,13 +722,51 @@
   }
 
   function removeGlobalVariable(id: string): void {
+    lastValidGlobalNames.delete(id);
     app.edit((draft) => {
       draft.variables = draft.variables.filter((item) => item.id !== id);
     });
   }
 
+  function moveGlobalVariable(id: string, delta: number): void {
+    app.edit((draft) => {
+      const index = draft.variables.findIndex((item) => item.id === id);
+      const target = index + delta;
+      if (index < 0 || target < 0 || target >= draft.variables.length) return;
+      const [item] = draft.variables.splice(index, 1);
+      draft.variables.splice(target, 0, item);
+    });
+  }
+
   function patchLocalVariable(id: string, patch: Partial<{ name: string; expression: string }>): void {
     const key = Object.keys(patch)[0] ?? "value";
+    const pieceId = app.ui.selectedPieceId;
+    if (!pieceId) return;
+    if (patch.name !== undefined) {
+      const nextName = patch.name;
+      const currentPiece = app.project.pieces.find((item) => item.id === pieceId);
+      const mapKey = `${pieceId}:${id}`;
+      const current = currentPiece?.localVariables.find((item) => item.id === id);
+      const previous =
+        lastValidLocalNames.get(mapKey) ??
+        (current && isValidVariableName(current.name) ? current.name : "");
+      const valid =
+        isValidVariableName(nextName) &&
+        !(currentPiece?.localVariables ?? []).some((item) => item.id !== id && item.name === nextName);
+      editPiece(
+        (draft) => {
+          const variable = draft.localVariables.find((item) => item.id === id);
+          if (!variable) return;
+          if (valid && previous && previous !== nextName) {
+            renameLocalVariableReferences(draft, previous, nextName);
+          }
+          Object.assign(variable, patch);
+        },
+        { coalesce: `local-var:${id}:name` },
+      );
+      if (valid) lastValidLocalNames.set(mapKey, nextName);
+      return;
+    }
     editPiece(
       (draft) => {
         const variable = draft.localVariables.find((item) => item.id === id);
@@ -708,6 +776,16 @@
     );
   }
 
+  function moveLocalVariable(id: string, delta: number): void {
+    editPiece((draft) => {
+      const index = draft.localVariables.findIndex((item) => item.id === id);
+      const target = index + delta;
+      if (index < 0 || target < 0 || target >= draft.localVariables.length) return;
+      const [item] = draft.localVariables.splice(index, 1);
+      draft.localVariables.splice(target, 0, item);
+    });
+  }
+
   function addLocalVariable(): void {
     editPiece((draft) => {
       draft.localVariables.push(mut.createVariable());
@@ -715,6 +793,8 @@
   }
 
   function removeLocalVariable(id: string): void {
+    const pieceId = app.ui.selectedPieceId;
+    if (pieceId) lastValidLocalNames.delete(`${pieceId}:${id}`);
     editPiece((draft) => {
       draft.localVariables = draft.localVariables.filter((item) => item.id !== id);
     });
@@ -1973,6 +2053,7 @@
         onPatch={patchGlobalVariable}
         onAdd={addGlobalVariable}
         onRemove={removeGlobalVariable}
+        onMove={moveGlobalVariable}
       />
       <div class="info-box mt tiny">
         Expressions: <span class="mono">+ - * / ** ( )</span>, <span class="mono">min max abs sqrt sin cos tan</span> (degrees), <span class="mono">pi</span>. Coordinates and lengths use
@@ -2421,6 +2502,16 @@
               </div>
             </div>
             <div class="field mt">
+              <label class="check small" data-hint={HINTS.miterUnequalAllowances}>
+                <input
+                  id="piece-miter-unequal"
+                  type="checkbox"
+                  checked={piece.settings.miterUnequalAllowances ?? false}
+                  onchange={(event) => patchSettings({ miterUnequalAllowances: event.currentTarget.checked }, "miterUnequalAllowances")}
+                /> miter unequal allowances at corners
+              </label>
+            </div>
+            <div class="field mt">
               <label for="piece-note" data-hint={HINTS.note}>Note</label>
               <input id="piece-note" value={piece.metadata.note} oninput={(event) => patchMetadata({ note: event.currentTarget.value }, "note")} />
             </div>
@@ -2436,6 +2527,7 @@
               onPatch={patchLocalVariable}
               onAdd={addLocalVariable}
               onRemove={removeLocalVariable}
+              onMove={moveLocalVariable}
             />
           </div>
         </details>

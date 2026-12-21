@@ -17,6 +17,7 @@ free annotations and seam matching.
 | **Miter limit** | Maximum miter length relative to the seam allowance; longer spikes fall back to bevel. |
 | **Tolerance (mm)** | Curve sampling/offset approximation tolerance. Smaller is more precise and slower. |
 | **Offset side (open pieces)** | Which side of travel gets the seam allowance for open pieces: `left` or `right`. Closed pieces calculate the outward side automatically. |
+| **miter unequal allowances at corners** | When adjacent edges have different allowances (for example a wide folded hem next to a narrow seam), extend both offset lines to their miter intersection instead of joining their ends with a slanted bevel step. The miter limit still applies. |
 | **Qty text** | Free-text note printed with the piece, e.g. `Cut 2x`. |
 | **Quantity (copies)** | Structured number of copies used by automatic sheet/fabric layouts and overview totals. |
 | **Material** | Optional material note shown in metadata. |
@@ -34,6 +35,8 @@ piece-specific measurements without polluting other pieces.
 | --- | --- |
 | **Variable name** | Valid identifier; must not start with `__`. |
 | **Variable expression** | Number or expression; may reference global/local variables. |
+
+Renaming a variable automatically rewrites every expression that uses it (points, connections, folds, operations, annotations, internal seams, seam checks and other variable expressions). A local variable rename only touches its own piece; renaming a global skips pieces where a local variable shadows the old name. Use the `↑` / `↓` buttons next to each variable to reorder global or local variables without retyping them.
 
 ## Start point
 

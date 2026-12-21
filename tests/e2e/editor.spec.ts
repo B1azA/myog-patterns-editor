@@ -1907,6 +1907,101 @@ test("project files: save, new, load, validation errors and autosave restore", a
   await expect(page.locator(".svg-preview-layer svg text.edge-label")).toHaveCount(4);
 });
 
+test("renaming variables updates all references and variables can be reordered", async ({ page }) => {
+  await page.goto("/?example=stuff-sack", { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });
+  const leftPanel = page.locator("aside.panel").first();
+  const varRows = leftPanel
+    .locator("div.row")
+    .filter({ has: page.locator('input[aria-label="Variable name"]') });
+  const names = async () =>
+    varRows.locator('input[aria-label="Variable name"]').evaluateAll((els) => els.map((el) => (el as HTMLInputElement).value));
+  const rowByName = async (name: string) => {
+    const count = await varRows.count();
+    for (let index = 0; index < count; index += 1) {
+      const row = varRows.nth(index);
+      if ((await row.locator('input[aria-label="Variable name"]').inputValue()) === name) return row;
+    }
+    throw new Error(`Variable row not found: ${name}`);
+  };
+
+  expect(await names()).toEqual(["W", "H", "seam", "hem"]);
+  // Move hem to the top, then down one position.
+  for (let step = 0; step < 3; step += 1) {
+    await (await rowByName("hem")).locator('button[title="Move variable up"]').click();
+    await page.waitForTimeout(40);
+  }
+  expect(await names()).toEqual(["hem", "W", "H", "seam"]);
+  await (await rowByName("hem")).locator('button[title="Move variable down"]').click();
+  await page.waitForTimeout(40);
+  expect(await names()).toEqual(["W", "hem", "H", "seam"]);
+
+  // Renaming a global variable rewrites expressions across the project.
+  const points = section(page, "Points");
+  const pointXs = points.locator('input[aria-label="Point x expression"]');
+  await (await rowByName("W")).locator('input[aria-label="Variable name"]').fill("Width");
+  await expect(pointXs.nth(1)).toHaveValue("Width");
+  await expect(pointXs.nth(2)).toHaveValue("Width");
+
+  await (await rowByName("hem")).locator('input[aria-label="Variable name"]').fill("foldWidth");
+  const firstConnection = section(page, "Connections").locator(".card").first();
+  const foldInputs = firstConnection.locator('input[aria-label^="Hem fold width"]');
+  await expect(foldInputs).toHaveCount(2);
+  await expect(foldInputs.nth(0)).toHaveValue("foldWidth");
+  await expect(foldInputs.nth(1)).toHaveValue("foldWidth");
+  await expect(firstConnection.locator('input[aria-label="Allowance calculated from hem folds"]')).toHaveValue(
+    "foldWidth + foldWidth",
+  );
+  await page.waitForTimeout(500);
+  await expect(pieceBadge(page)).toHaveText("valid");
+
+  // Renaming a local variable only rewrites references inside that piece.
+  const localSection = await openSection(page, "Local variables");
+  await localSection.getByRole("button", { name: "+ Variable" }).click();
+  const localRows = localSection
+    .locator("div.row")
+    .filter({ has: page.locator('input[aria-label="Variable name"]') });
+  await localRows.first().locator('input[aria-label="Variable name"]').fill("pad");
+  await localRows.first().locator('input[aria-label="Variable expression"]').fill("2");
+  await pointXs.nth(0).fill("pad + 1");
+  await page.waitForTimeout(600);
+  await expect(pieceBadge(page)).toHaveText("valid");
+
+  await localRows.first().locator('input[aria-label="Variable name"]').fill("margin");
+  await expect(pointXs.nth(0)).toHaveValue("margin + 1");
+  await expect(pointXs.nth(1)).toHaveValue("Width");
+  await page.waitForTimeout(400);
+  await expect(pieceBadge(page)).toHaveText("valid");
+
+  // Local variables can be reordered too.
+  await localSection.getByRole("button", { name: "+ Variable" }).click();
+  await localRows.nth(1).locator('input[aria-label="Variable name"]').fill("extra");
+  await localRows.nth(1).locator('button[title="Move variable up"]').click();
+  const localNames = await localRows
+    .locator('input[aria-label="Variable name"]')
+    .evaluateAll((els) => els.map((el) => (el as HTMLInputElement).value));
+  expect(localNames).toEqual(["extra", "margin"]);
+});
+
+test("miter unequal allowances option changes the cut corner geometry", async ({ page }) => {
+  await page.goto("/?example=stuff-sack", { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });
+  const checkbox = page.locator("#piece-miter-unequal");
+  await expect(checkbox).not.toBeChecked();
+  const cut = page.locator(".piece-preview svg .cut").first();
+  const before = await cut.getAttribute("points");
+  expect(before).toBeTruthy();
+  await checkbox.check();
+  await page.waitForTimeout(700);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  const after = await cut.getAttribute("points");
+  expect(after).not.toBe(before);
+  await checkbox.uncheck();
+  await page.waitForTimeout(700);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  expect(await cut.getAttribute("points")).toBe(before);
+});
+
 test("every numeric cell steps with arrows and Ctrl+arrows for finer values", async ({ page }) => {
   await openApp(page);
   await buildRectanglePiece(page);

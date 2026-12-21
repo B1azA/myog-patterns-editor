@@ -665,6 +665,7 @@ def _build_piece_spec(
     if join_style not in ("miter", "bevel", "round"):
         raise EditorError("join_style must be 'miter', 'bevel' or 'round'", path=_sub(spath, "joinStyle"), code="validation")
     offset_side = settings.get("offsetSide", "left")
+    miter_unequal_allowances = bool(settings.get("miterUnequalAllowances", False))
     if offset_side not in ("left", "right"):
         raise EditorError("offset_side must be 'left' or 'right'", path=_sub(spath, "offsetSide"), code="validation")
     miter_limit = _num_expr(settings.get("miterLimit", "4"), scope, _sub(spath, "miterLimit"), default="4")
@@ -799,6 +800,7 @@ def _build_piece_spec(
             "miter_limit": miter_limit,
             "tolerance": tolerance,
             "offset_side": offset_side,
+            "miter_unequal_allowances": miter_unequal_allowances,
         },
         "metadata": {
             "qty": _nonempty(metadata.get("qty", "")),

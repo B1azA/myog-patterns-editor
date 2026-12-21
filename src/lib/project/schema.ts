@@ -236,6 +236,7 @@ const pieceSchema = z
         miterLimit: z.string(),
         tolerance: z.string(),
         offsetSide: z.enum(["left", "right"]),
+        miterUnequalAllowances: z.boolean().default(false),
       })
       .strict(),
     metadata: z
@@ -545,6 +546,7 @@ export function createPiece(unit: Unit, name?: string): Project["pieces"][number
       miterLimit: "4",
       tolerance: "0.02",
       offsetSide: "left",
+      miterUnequalAllowances: false,
     },
     metadata: {
       qty: "",

@@ -6,6 +6,7 @@ export const HINTS: Record<string, string> = {
   miterLimit: "Maximum miter length relative to the seam allowance. Corners longer than this limit fall back to bevel so sharp spikes do not appear.",
   pieceTolerance: "Approximation tolerance used when sampling curves and offsetting allowances. Smaller values are more precise but slower.",
   offsetSide: "For open pieces, which side of the stitch line gets the seam allowance: left or right of the travel direction.",
+  miterUnequalAllowances: "When adjacent edges have different allowances (for example a folded hem next to a narrow seam), extend both offset lines to their miter intersection instead of joining their ends with a slanted bevel step. The miter limit still applies.",
   qtyText: "Free-text quantity note printed with the piece, for example “Cut 2x” or “Cut 1x fabric, 1x lining”.",
   quantity: "Number of copies included in automatic sheet/fabric layout calculations and overview totals.",
   material: "Optional material note shown inside the piece and in metadata.",

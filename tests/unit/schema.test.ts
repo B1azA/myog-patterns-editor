@@ -104,6 +104,7 @@ describe("project schema and validation", () => {
     delete raw.pieces[0].internalSeams;
     delete raw.sheet.settings.showFoldLines;
     delete raw.sheet.settings.showInternalSeams;
+    delete raw.pieces[0].settings.miterUnequalAllowances;
     delete raw.sheets;
     delete raw.seams[0].aSeamId;
     delete raw.seams[0].bSeamId;
@@ -115,6 +116,7 @@ describe("project schema and validation", () => {
     expect(result.project.sheet.settings.showFoldLines).toBe(true);
     expect(result.project.sheet.settings.showInternalSeams).toBe(true);
     expect(result.project.sheet.settings.internalSeamColor).toBe("#0f766e");
+    expect(result.project.pieces[0].settings.miterUnequalAllowances).toBe(false);
     expect(result.project.seams[0].aSeamId).toBeNull();
     expect(result.project.seams[0].bSeamId).toBeNull();
   });
