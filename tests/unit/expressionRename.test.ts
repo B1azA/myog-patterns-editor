@@ -15,6 +15,14 @@ describe("variable reference renaming", () => {
     expect(replaceIdentifier("1e3 + e3 + 1.5", "e3", "e")).toBe("1e3 + e + 1.5");
     expect(replaceIdentifier("min(W, max(W, 2))", "W", "W2")).toBe("min(W2, max(W2, 2))");
     expect(replaceIdentifier("min(W, 2)", "min", "minimum")).toBe("min(W, 2)");
+    expect(replaceIdentifier("'W'[1].x + W + [W].x", "W", "Width")).toBe("'W'[1].x + Width + [W].x");
+    expect(replaceIdentifier("'W'(1, 2, W) + (W, 2, W) + W", "W", "Width")).toBe(
+      "'W'(1, 2, W) + (W, 2, W) + Width",
+    );
+    expect(replaceIdentifier("max((W, 2, A), W)", "W", "Width")).toBe("max((W, 2, A), Width)");
+    expect(replaceIdentifier("'Panel Pocket'[W].y * W", "W", "Width")).toBe(
+      "'Panel Pocket'[W].y * Width",
+    );
     expect(isValidVariableName("_local1")).toBe(true);
     expect(isValidVariableName("1bad")).toBe(false);
     expect(isValidVariableName("__internal")).toBe(false);

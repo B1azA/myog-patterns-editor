@@ -1814,6 +1814,60 @@ test("piece point coordinates can reference other points and variables", async (
   await expect(page.locator(".error-box").first()).toContainText("must use .x or .y");
 });
 
+test("piece expressions support cross-piece point references and path lengths", async ({ page }) => {
+  await page.goto("/?example=feature-playground", { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });
+  const leftPanel = page.locator("aside.panel").first();
+  await leftPanel.locator(".piece-item").filter({ hasText: "Strap" }).click();
+  await expect(pieceBadge(page)).toHaveText("valid");
+
+  const points = section(page, "Points");
+  const xInputs = points.locator('input[aria-label="Point x expression"]');
+  const yInputs = points.locator('input[aria-label="Point y expression"]');
+  const handles = page.locator("svg.overlay g.point-handle");
+  await xInputs.nth(1).fill("'patch_pocket'[2].x + 2");
+  await yInputs.nth(1).fill("'patch_pocket'(1, 2, A) / 10");
+  await expect
+    .poll(async () => (await handles.nth(1).locator("title").textContent()) ?? "")
+    .toContain("(16.00, 1.40)");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+
+  // Implicit current-piece length works in non-outline fields like annotations.
+  const annotations = await openSection(page, "Free annotations");
+  const annotationInputs = annotations.locator(".card").first().locator("input.mono");
+  await annotationInputs.nth(0).fill("(1, 2, A)");
+  await annotationInputs.nth(1).fill("'patch_pocket'[4].y + 1");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+
+  // Self length in outline geometry would be circular and reports clearly.
+  await yInputs.nth(1).fill("(1, 2, A)");
+  await expect(pieceBadge(page)).toHaveText("invalid");
+  await expect(page.locator(".error-box").first()).toContainText("Circular piece length reference");
+  await yInputs.nth(1).fill("'patch_pocket'(1, 2, A) / 10");
+  await expect(pieceBadge(page)).toHaveText("valid");
+
+  // Internal seam node coordinates accept local and cross-piece references.
+  await leftPanel.locator(".piece-item").filter({ hasText: "Curved tarp panel" }).click();
+  await expect(pieceBadge(page)).toHaveText("valid");
+  const internal = await openSection(page, "Internal seams");
+  const card = internal.locator(".internal-seam-card").first();
+  await card.locator('input[aria-label="Seam node 1 x"]').fill("[2].x - 10");
+  await card.locator('input[aria-label="Seam node 1 y"]').fill("[1].y + 5");
+  await card.locator('input[aria-label="Seam node 2 x"]').fill("'patch_pocket'[2].x - 4");
+  await card.locator('input[aria-label="Seam node 2 y"]').fill("'patch_pocket'(2, 3, B) / 2 + [1].y");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+  await expect(page.locator(".piece-preview svg .internal-seam")).toHaveCount(1);
+
+  // Unknown piece names report the offending field.
+  await card.locator('input[aria-label="Seam node 2 x"]').fill("'missing'[1].x");
+  await expect(pieceBadge(page)).toHaveText("invalid");
+  await expect(page.locator(".error-box").first()).toContainText("Unknown piece 'missing'");
+  await expect(page.locator(".error-box").first()).toContainText("internalSeams[0].nodes[1].x");
+});
+
 test("piece edge selection highlights the connection and Delete removes it", async ({ page }) => {
   await openApp(page);
   await buildRectanglePiece(page);

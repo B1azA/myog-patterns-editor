@@ -2057,8 +2057,10 @@
       />
       <div class="info-box mt tiny">
         Expressions: <span class="mono">+ - * / ** ( )</span>, <span class="mono">min max abs sqrt sin cos tan</span> (degrees), <span class="mono">pi</span>. Coordinates and lengths use
-        <strong>{baseUnit}</strong>. In point coordinates you can reference other points as
-        <span class="mono">[1].x</span> or <span class="mono">[1].y</span>, e.g. <span class="mono">[1].x + width</span>.
+        <strong>{baseUnit}</strong>. In piece number fields (not variable expressions) reference points as
+        <span class="mono">[1].x</span> / <span class="mono">[1].y</span> or cross-piece as
+        <span class="mono">'Piece'[1].x</span>, and measure a stitch path as
+        <span class="mono">(1, 2, A)</span> or <span class="mono">'Piece'(1, 2, A)</span> (current piece and edge letter).
       </div>
     </div>
   </aside>

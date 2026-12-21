@@ -92,150 +92,613 @@ def _evaluate_variables(defs, base=None, scope_name: str = "variables"):
         raise EditorError(str(exc), path=path, code="expression") from None
 
 
-_POINT_REF_RE = re.compile(r"\[\s*([^\[\]]+?)\s*\]\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)")
+def _skip_ws(text: str, index: int) -> int:
+    while index < len(text) and text[index].isspace():
+        index += 1
+    return index
 
 
-class _PointCoordinateResolver:
-    """Evaluate point x/y expressions, allowing references like [1].x and [1].y."""
+def _read_quoted(text: str, index: int, path: str) -> tuple[str, int]:
+    quote = text[index]
+    out: list[str] = []
+    index += 1
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and index + 1 < len(text):
+            out.append(text[index + 1])
+            index += 2
+            continue
+        if char == quote:
+            return "".join(out), index + 1
+        out.append(char)
+        index += 1
+    raise EditorError("Unterminated quoted text in expression", path=path, code="expression")
 
-    def __init__(self, piece: dict, scope: dict, prefix: str = ""):
+
+def _find_matching(text: str, start: int, opener: str, closer: str, path: str) -> int:
+    depth = 0
+    index = start
+    while index < len(text):
+        char = text[index]
+        if char in ("'", '"'):
+            try:
+                _, index = _read_quoted(text, index, path)
+            except EditorError:
+                raise
+            continue
+        if char == opener:
+            depth += 1
+        elif char == closer:
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    raise EditorError(f"Missing closing {closer!r} in expression", path=path, code="expression")
+
+
+def _split_call_args(content: str, path: str) -> list[str]:
+    parts: list[str] = []
+    current: list[str] = []
+    depth = 0
+    index = 0
+    while index < len(content):
+        char = content[index]
+        if char in ("'", '"'):
+            _, end = _read_quoted(content, index, path)
+            current.append(content[index:end])
+            index = end
+            continue
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            depth -= 1
+        if char == "," and depth == 0:
+            parts.append("".join(current))
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    parts.append("".join(current))
+    return parts
+
+
+def _literal_call_arg(raw: str, path: str) -> str:
+    text = raw.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+        value, end = _read_quoted(text, 0, path)
+        if _skip_ws(text, end) != len(text):
+            raise EditorError("Unexpected text after quoted argument in length expression", path=path, code="expression")
+        return value.strip()
+    return text
+
+
+class _ExpressionTranslator:
+    """Translate editor-only point references and piece length calls into arithmetic tokens."""
+
+    def __init__(self, ctx: "_ProjectEvaluator", piece: dict, path: str, scope: dict):
+        self.ctx = ctx
         self.piece = piece
-        self.scope = scope
+        self.path = path
+        self.text = ""
+        prefix = "_myog_ref_"
+        suffix = 1
+        while any(str(key).startswith(prefix) for key in scope):
+            prefix = f"_myog_ref{suffix}_"
+            suffix += 1
         self.prefix = prefix
-        self.points = list(piece.get("points", []))
-        self.names: list[str] = []
-        self.index_by_name: dict[str, int] = {}
-        for index, point in enumerate(self.points):
+        self.counter = 0
+        self.dependencies: list[tuple[str, tuple]] = []
+        self.labels: dict[str, str] = {}
+
+    def _token(self, kind: str, data: tuple, label: str) -> str:
+        token = f"{self.prefix}{self.counter}"
+        self.counter += 1
+        self.dependencies.append((token, (kind, *data)))
+        self.labels[token] = label
+        return token
+
+    def _read_axis(self, index: int) -> tuple[str, int]:
+        text = self.text
+        j = _skip_ws(text, index)
+        if j >= len(text) or text[j] != ".":
+            raise EditorError("Point reference must use .x or .y", path=self.path, code="expression")
+        j = _skip_ws(text, j + 1)
+        start = j
+        while j < len(text) and (text[j].isalnum() or text[j] == "_"):
+            j += 1
+        axis = text[start:j]
+        if axis.lower() not in ("x", "y"):
+            detail = f"got .{axis}" if axis else "missing axis"
+            raise EditorError(f"Point reference must use .x or .y ({detail})", path=self.path, code="expression")
+        return axis.lower(), j
+
+    def _piece(self, name: str):
+        target = self.ctx.find_piece_by_name(name)
+        if target is None:
+            raise EditorError(f"Unknown piece {name!r} in expression", path=self.path, code="expression")
+        return target
+
+    def _point_ref(self, index: int, explicit_piece: str | None, source_name: str) -> tuple[str, int]:
+        text = self.text
+        end = _find_matching(text, index, "[", "]", self.path)
+        raw_name = text[index + 1 : end].strip()
+        if len(raw_name) >= 2 and raw_name[0] == raw_name[-1] and raw_name[0] in ("'", '"'):
+            point_name, _ = _read_quoted(raw_name, 0, self.path)
+        else:
+            point_name = raw_name
+        if not point_name:
+            raise EditorError("Point reference needs a point name inside [...]", path=self.path, code="expression")
+        axis, after_axis = self._read_axis(end + 1)
+        if explicit_piece is None:
+            target = self.piece
+            label = f"[{point_name}].{axis}"
+        else:
+            target = self._piece(explicit_piece)
+            label = f"{source_name}[{point_name}].{axis}"
+        token = self._token("point", (target, point_name, axis, label), label)
+        return token, after_axis
+
+    def _length_call(self, explicit_piece: str | None, args: list[str], source_name: str | None) -> str:
+        if len(args) != 3:
+            raise EditorError(
+                "Piece length needs exactly three arguments: (point1, point2, edge)",
+                path=self.path,
+                code="expression",
+            )
+        point_a = _literal_call_arg(args[0], self.path)
+        point_b = _literal_call_arg(args[1], self.path)
+        edge = _literal_call_arg(args[2], self.path)
+        if not point_a or not point_b:
+            raise EditorError("Piece length point names must not be empty", path=self.path, code="expression")
+        if not edge:
+            raise EditorError("Piece length edge name must not be empty", path=self.path, code="expression")
+        if explicit_piece is None:
+            target = self.piece
+            label = f"({point_a}, {point_b}, {edge})"
+        else:
+            target = self._piece(explicit_piece)
+            label = f"{source_name}({point_a}, {point_b}, {edge})"
+        return self._token("length", (self.piece, target, point_a, point_b, edge, label), label)
+
+    def translate(self, text: str) -> str:
+        self.text = text
+        out: list[str] = []
+        index = 0
+        length = len(text)
+        while index < length:
+            char = text[index]
+            if char in ("'", '"'):
+                name, after_quote = _read_quoted(text, index, self.path)
+                source_name = text[index:after_quote]
+                j = _skip_ws(text, after_quote)
+                if j < length and text[j] == "[":
+                    token, index = self._point_ref(j, name, source_name)
+                    out.append(token)
+                    continue
+                if j < length and text[j] == "(":
+                    end = _find_matching(text, j, "(", ")", self.path)
+                    args = _split_call_args(text[j + 1 : end], self.path)
+                    out.append(self._length_call(name, args, source_name))
+                    index = end + 1
+                    continue
+                raise EditorError(
+                    "A quoted piece name must be followed by [point].x/.y or (point1, point2, edge)",
+                    path=self.path,
+                    code="expression",
+                )
+            if char == "[":
+                token, index = self._point_ref(index, None, "")
+                out.append(token)
+                continue
+            if char == "(":
+                prev_index = index - 1
+                while prev_index >= 0 and text[prev_index].isspace():
+                    prev_index -= 1
+                prev = text[prev_index] if prev_index >= 0 else ""
+                can_be_call = not prev or not (prev.isalnum() or prev == "_" or prev in ")].")
+                if can_be_call:
+                    end = _find_matching(text, index, "(", ")", self.path)
+                    args = _split_call_args(text[index + 1 : end], self.path)
+                    if len(args) == 3:
+                        out.append(self._length_call(None, args, None))
+                        index = end + 1
+                        continue
+                    if len(args) > 3:
+                        raise EditorError(
+                            "Piece length needs exactly three arguments: (point1, point2, edge)",
+                            path=self.path,
+                            code="expression",
+                        )
+            out.append(char)
+            index += 1
+        return "".join(out)
+
+
+class _ProjectEvaluator:
+    """Evaluate project expressions with cross-piece point and length references."""
+
+    def __init__(self, project: dict, global_scope: dict):
+        self.project = project
+        self.unit = project["unit"]
+        self.global_scope = global_scope
+        self.pieces = list(project.get("pieces", []))
+        self.pieces_by_id = {piece.get("id"): piece for piece in self.pieces}
+        self.pieces_by_name: dict[str, list[dict]] = {}
+        for piece in self.pieces:
+            raw_name = piece.get("name", "")
+            name = str(raw_name).strip() if isinstance(raw_name, str) else ""
+            if name:
+                self.pieces_by_name.setdefault(name, []).append(piece)
+        self.point_memo: dict[tuple, float] = {}
+        self.point_visiting: list[tuple] = []
+        self.point_labels: dict[tuple, str] = {}
+        self.final_results: dict[object, tuple[object, dict]] = {}
+        self.building_final: list[tuple[object, dict]] = []
+        self.shape_results: dict[object, tuple[object, dict]] = {}
+        self.building_shape: list[tuple[object, dict]] = []
+
+    def find_piece_by_name(self, name: str) -> dict | None:
+        candidates = self.pieces_by_name.get(name) or self.pieces_by_name.get(name.strip()) or []
+        if not candidates:
+            return None
+        if len(candidates) > 1:
+            raise EditorError(f"Piece name {name!r} is not unique", code="expression")
+        return candidates[0]
+
+    @staticmethod
+    def piece_key(piece: dict):
+        return piece.get("id") or f"obj:{id(piece)}"
+
+    @staticmethod
+    def piece_label(piece: dict) -> str:
+        return str(piece.get("name") or piece.get("label") or "piece")
+
+    def local_scope(self, piece: dict, prefix: str = "") -> dict:
+        return _evaluate_variables(
+            piece.get("localVariables", []),
+            base=self.global_scope,
+            scope_name=_sub(prefix, "localVariables"),
+        )
+
+    def _to_mm(self, value: float) -> float:
+        with mp.using_units(self.unit):
+            return float(mp.to_mm(value))
+
+    def _from_mm(self, value: float) -> float:
+        with mp.using_units(self.unit):
+            return float(mp.from_mm(value))
+
+    def _find_point(self, piece: dict, name: str, path: str, *, piece_context: bool = False) -> tuple[int, dict]:
+        matches = [(index, point) for index, point in enumerate(piece.get("points", [])) if str(point.get("name", "")).strip() == name]
+        if not matches:
+            if piece_context:
+                raise EditorError(
+                    f"Unknown point {name!r} on piece {self.piece_label(piece)!r}",
+                    path=path,
+                    code="expression",
+                )
+            raise EditorError(f"Unknown point {name!r} in reference", path=path, code="expression")
+        if len(matches) > 1:
+            raise EditorError(
+                f"Duplicate point name {name!r} on piece {self.piece_label(piece)!r}",
+                path=path,
+                code="validation",
+            )
+        return matches[0]
+
+    def resolve_point(
+        self,
+        piece: dict,
+        name: str,
+        axis: str,
+        *,
+        path: str,
+        ref_label: str | None = None,
+        scope: dict | None = None,
+    ) -> float:
+        key = (self.piece_key(piece), name, axis)
+        if key in self.point_memo:
+            return self.point_memo[key]
+        label = ref_label or f"[{name}].{axis}"
+        try:
+            index, point = self._find_point(piece, name, path)
+        except EditorError as exc:
+            if "Unknown point" in exc.message and ref_label is not None:
+                raise EditorError(
+                    f"Unknown point {name!r} in reference {ref_label}",
+                    path=path,
+                    code="expression",
+                ) from None
+            raise
+        if key in self.point_visiting:
+            cycle_start = self.point_visiting.index(key)
+            cycle = self.point_visiting[cycle_start:] + [key]
+            chain = " -> ".join(self.point_labels.get(item, str(item)) for item in cycle)
+            raise EditorError(f"Circular point reference: {chain}", path=path, code="expression")
+        self.point_visiting.append(key)
+        if key not in self.point_labels:
+            self.point_labels[key] = label
+        try:
+            raw = point.get(axis, "")
+            if raw is None or (isinstance(raw, str) and not raw.strip()):
+                raise EditorError(f"{axis} is required", path=path, code="expression")
+            local_scope = scope if scope is not None else self.local_scope(piece)
+            value = self.evaluate_expression(piece, raw, path, local_scope, allow_self=False)
+            value = float(value)
+        finally:
+            if self.point_visiting and self.point_visiting[-1] == key:
+                self.point_visiting.pop()
+        self.point_memo[key] = value
+        return value
+
+    def evaluate_points(self, piece: dict, prefix: str = "", *, best_effort: bool = False) -> list[dict]:
+        points = list(piece.get("points", []))
+        names: list[str] = []
+        seen: set[str] = set()
+        scope = self.local_scope(piece, prefix)
+        raw_points: list[dict] = []
+        for index, point in enumerate(points):
             ppath = _sub(prefix, f"points[{index}]")
             name = str(point.get("name", "")).strip()
             if not name:
+                if best_effort:
+                    continue
                 raise EditorError("Point name must not be empty", path=_sub(ppath, "name"), code="validation")
-            if name in self.index_by_name:
+            if name in seen:
+                if best_effort:
+                    continue
                 raise EditorError(f"Duplicate point name {name!r}", path=_sub(ppath, "name"), code="validation")
-            self.names.append(name)
-            self.index_by_name[name] = index
-        self.prepared: dict[tuple[int, str], tuple[object, list[tuple[int, str]], str]] = {}
-        self.compile_errors: dict[tuple[int, str], EditorError] = {}
-        self.token_labels: dict[str, str] = {}
-        prefix_base = "pt_ref_"
-        synthetic_prefix = prefix_base
-        suffix = 1
-        while any(str(key).startswith(synthetic_prefix) for key in scope):
-            synthetic_prefix = f"{prefix_base}{suffix}_"
-            suffix += 1
-        self.synthetic_prefix = synthetic_prefix
-        self._compile_all()
-        self.memo: dict[tuple[int, str], float] = {}
-        self._visiting: list[tuple[int, str]] = []
-
-    def _compile_all(self) -> None:
-        for index, point in enumerate(self.points):
-            for axis in ("x", "y"):
-                path = _sub(_sub(self.prefix, f"points[{index}]"), axis)
-                raw = point.get(axis, "")
-                refs: list[tuple[int, str]] = []
-                translated = raw
-                if isinstance(raw, str):
-                    def replace(match):
-                        ref_name = match.group(1).strip()
-                        ref_axis = match.group(2).lower()
-                        if ref_axis not in ("x", "y"):
-                            raise EditorError(
-                                f"Point reference [{ref_name}].{match.group(2)} must use .x or .y",
-                                path=path,
-                                code="expression",
-                            )
-                        if ref_name not in self.index_by_name:
-                            raise EditorError(
-                                f"Unknown point {ref_name!r} in reference [{ref_name}].{ref_axis}",
-                                path=path,
-                                code="expression",
-                            )
-                        ref_index = self.index_by_name[ref_name]
-                        synthetic = f"{self.synthetic_prefix}{ref_index}_{ref_axis}"
-                        self.token_labels[synthetic] = f"[{ref_name}].{ref_axis}"
-                        refs.append((ref_index, ref_axis))
-                        return synthetic
-                    try:
-                        translated = _POINT_REF_RE.sub(replace, raw)
-                    except EditorError as exc:
-                        self.compile_errors[(index, axis)] = exc
-                        refs = []
-                self.prepared[(index, axis)] = (translated, refs, path)
-
-    def _label(self, key: tuple[int, str]) -> str:
-        return f"[{self.names[key[0]]}].{key[1]}"
-
-    def _translate_error(self, message: str) -> str:
-        for synthetic, label in self.token_labels.items():
-            message = message.replace(synthetic, label)
-        return message
-
-    def resolve(self, index: int, axis: str) -> float:
-        key = (index, axis)
-        if key in self.memo:
-            return self.memo[key]
-        if key in self._visiting:
-            cycle_start = self._visiting.index(key)
-            cycle = self._visiting[cycle_start:] + [key]
-            chain = " -> ".join(self._label(item) for item in cycle)
-            path = self.prepared[key][2]
-            raise EditorError(f"Circular point reference: {chain}", path=path, code="expression")
-        if key in self.compile_errors:
-            raise self.compile_errors[key]
-        translated, refs, path = self.prepared[key]
-        self._visiting.append(key)
-        try:
-            raw = self.points[index].get(axis, "")
-            if raw is None or (isinstance(raw, str) and not raw.strip()):
-                raise EditorError(f"{axis} is required", path=path, code="expression")
-            local_scope = dict(self.scope)
-            for ref_index, ref_axis in refs:
-                value = self.resolve(ref_index, ref_axis)
-                local_scope[f"{self.synthetic_prefix}{ref_index}_{ref_axis}"] = value
-            try:
-                number = mp.evaluate_expression(translated, local_scope)
-            except mp.ExpressionError as exc:
-                raise EditorError(self._translate_error(str(exc)), path=path, code="expression") from None
-            value = float(number)
-        finally:
-            if self._visiting and self._visiting[-1] == key:
-                self._visiting.pop()
-        self.memo[key] = value
-        return value
-
-    def evaluate_all(self) -> list[dict]:
-        raw_points = []
-        for index, point in enumerate(self.points):
-            x_mm = float(mp.to_mm(self.resolve(index, "x")))
-            y_mm = float(mp.to_mm(self.resolve(index, "y")))
-            raw_points.append(
-                {
-                    "id": point["id"],
-                    "name": self.names[index],
-                    "xMm": x_mm,
-                    "yMm": y_mm,
-                }
-            )
-        return raw_points
-
-    def evaluate_best_effort(self) -> list[dict]:
-        raw_points = []
-        for index, point in enumerate(self.points):
-            try:
-                x_mm = float(mp.to_mm(self.resolve(index, "x")))
-                y_mm = float(mp.to_mm(self.resolve(index, "y")))
-            except EditorError:
+            seen.add(name)
+            names.append(name)
+        for index, point in enumerate(points):
+            ppath = _sub(prefix, f"points[{index}]")
+            name = str(point.get("name", "")).strip()
+            if not name or names.count(name) != 1:
                 continue
+            if not names:
+                continue
+            try:
+                x_base = self.resolve_point(
+                    piece,
+                    name,
+                    "x",
+                    path=_sub(ppath, "x"),
+                    ref_label=f"[{name}].x",
+                    scope=scope,
+                )
+                y_base = self.resolve_point(
+                    piece,
+                    name,
+                    "y",
+                    path=_sub(ppath, "y"),
+                    ref_label=f"[{name}].y",
+                    scope=scope,
+                )
+                x_mm = self._to_mm(x_base)
+                y_mm = self._to_mm(y_base)
+            except EditorError:
+                if best_effort:
+                    continue
+                raise
             raw_points.append(
                 {
                     "id": point["id"],
-                    "name": self.names[index],
+                    "name": name,
                     "xMm": x_mm,
                     "yMm": y_mm,
                 }
             )
         return raw_points
+
+    def _circular_chain(self, stack: list[tuple[object, dict]], target_piece: dict) -> str:
+        target_key = self.piece_key(target_piece)
+        start = next((i for i, (key, _piece) in enumerate(stack) if key == target_key), 0)
+        cycle = stack[start:] + [(target_key, target_piece)]
+        return " -> ".join(self.piece_label(piece) for _key, piece in cycle)
+
+    def shape_preview(self, piece: dict) -> tuple[object, dict]:
+        key = self.piece_key(piece)
+        if key in self.shape_results:
+            return self.shape_results[key]
+        if key in self.final_results:
+            return self.final_results[key]
+        if any(item_key == key for item_key, _item in self.building_shape):
+            raise EditorError(
+                f"Circular piece length reference: {self._circular_chain(self.building_shape, piece)}",
+                code="expression",
+            )
+        self.building_shape.append((key, piece))
+        try:
+            spec, info = _build_piece_spec(self, piece, phase="shape")
+            result = _build_from_spec(spec, piece)
+            self.shape_results[key] = (result, info)
+            return result, info
+        finally:
+            if self.building_shape and self.building_shape[-1][0] == key:
+                self.building_shape.pop()
+
+    def build_final_result(self, piece: dict) -> tuple[object, dict]:
+        key = self.piece_key(piece)
+        if key in self.final_results:
+            return self.final_results[key]
+        if any(item_key == key for item_key, _item in self.building_final):
+            raise EditorError(
+                f"Circular piece length reference: {self._circular_chain(self.building_final, piece)}",
+                code="expression",
+            )
+        self.building_final.append((key, piece))
+        try:
+            spec, info = _build_piece_spec(self, piece, phase="full")
+            result = _build_from_spec(spec, piece)
+            self.final_results[key] = (result, info)
+            return result, info
+        finally:
+            if self.building_final and self.building_final[-1][0] == key:
+                self.building_final.pop()
+
+    def _length_between(
+        self,
+        owner_piece: dict,
+        target_piece: dict,
+        point_a: str,
+        point_b: str,
+        edge: str,
+        *,
+        path: str,
+        allow_self: bool,
+        label: str,
+    ) -> float:
+        target_label = self.piece_label(target_piece)
+        if self.piece_key(target_piece) == self.piece_key(owner_piece):
+            if not allow_self:
+                raise EditorError(
+                    f"Circular piece length reference: {target_label} -> {target_label} "
+                    "(a piece cannot use its own length in its outline geometry)",
+                    path=path,
+                    code="expression",
+                )
+            try:
+                result, _info = self.shape_preview(target_piece)
+            except EditorError as exc:
+                raise EditorError(exc.message, path=path, code=exc.code) from None
+        else:
+            try:
+                result, _info = self.build_final_result(target_piece)
+            except EditorError as exc:
+                raise EditorError(exc.message, path=path, code=exc.code) from None
+        try:
+            self._find_point(target_piece, point_a, path, piece_context=True)
+            self._find_point(target_piece, point_b, path, piece_context=True)
+            coords_a = (
+                self._to_mm(
+                    self.resolve_point(
+                        target_piece, point_a, "x", path=path, ref_label=f"[{point_a}].x"
+                    )
+                ),
+                self._to_mm(
+                    self.resolve_point(
+                        target_piece, point_a, "y", path=path, ref_label=f"[{point_a}].y"
+                    )
+                ),
+            )
+            coords_b = (
+                self._to_mm(
+                    self.resolve_point(
+                        target_piece, point_b, "x", path=path, ref_label=f"[{point_b}].x"
+                    )
+                ),
+                self._to_mm(
+                    self.resolve_point(
+                        target_piece, point_b, "y", path=path, ref_label=f"[{point_b}].y"
+                    )
+                ),
+            )
+            length_mm = result.length_between(coords_a, coords_b, edge)
+        except EditorError as exc:
+            raise EditorError(exc.message, path=path, code=exc.code) from None
+        except (ValueError, TypeError) as exc:
+            raise EditorError(f"Piece {target_label!r}: {exc}", path=path, code="expression") from None
+        return self._from_mm(float(length_mm))
+
+    def evaluate_expression(
+        self,
+        piece: dict,
+        expression,
+        path: str,
+        scope: dict,
+        *,
+        allow_self: bool,
+    ) -> float:
+        if not isinstance(expression, str):
+            try:
+                return float(mp.evaluate_expression(expression, scope))
+            except mp.ExpressionError as exc:
+                raise EditorError(str(exc), path=path, code="expression") from None
+        translator = _ExpressionTranslator(self, piece, path, scope)
+        translated = translator.translate(expression)
+        local_scope = dict(scope)
+        for token, dependency in translator.dependencies:
+            kind = dependency[0]
+            if kind == "point":
+                _kind, target, point_name, axis, label = dependency
+                value = self.resolve_point(
+                    target, point_name, axis, path=path, ref_label=label
+                )
+            elif kind == "length":
+                _kind, owner, target, point_a, point_b, edge, label = dependency
+                value = self._length_between(
+                    owner,
+                    target,
+                    point_a,
+                    point_b,
+                    edge,
+                    path=path,
+                    allow_self=allow_self,
+                    label=label,
+                )
+            else:  # pragma: no cover - defensive
+                raise EditorError(f"Unsupported expression reference {kind!r}", path=path, code="internal")
+            local_scope[token] = value
+        try:
+            number = mp.evaluate_expression(translated, local_scope)
+        except mp.ExpressionError as exc:
+            message = str(exc)
+            for token, label in translator.labels.items():
+                message = message.replace(token, label)
+            raise EditorError(message, path=path, code="expression") from None
+        return float(number)
+
+    def num_expr(
+        self,
+        piece: dict,
+        value,
+        scope: dict,
+        path: str,
+        *,
+        length: bool = False,
+        default=None,
+        name: str | None = None,
+        allow_self: bool = False,
+    ):
+        if value is None or (isinstance(value, str) and not value.strip()):
+            if default is None:
+                label = name or path
+                raise EditorError(f"{label} is required", path=path, code="expression")
+            value = default
+        number = self.evaluate_expression(piece, value, path, scope, allow_self=allow_self)
+        if length:
+            return self._to_mm(number)
+        return float(number)
+
+    def optional_num_expr(
+        self,
+        piece: dict,
+        value,
+        scope: dict,
+        path: str,
+        *,
+        length: bool = False,
+        allow_self: bool = False,
+    ):
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return self.num_expr(
+            piece, value, scope, path, length=length, allow_self=allow_self
+        )
+
+
+def _build_from_spec(spec: dict, piece: dict):
+    try:
+        return mp.build_from_spec(spec)
+    except mp.PieceSpecError as exc:
+        old_path = exc.path or "build"
+        reason = str(exc)
+        if old_path and reason.startswith(old_path + ": "):
+            reason = reason[len(old_path) + 1 :]
+        raise EditorError(reason, path=_map_spec_path(exc.path or "build", piece), code="library") from None
+    except ValueError as exc:
+        raise EditorError(str(exc), path="build", code="library") from None
 
 
 def _map_spec_path(path: str | None, piece: dict) -> str | None:
@@ -292,11 +755,10 @@ def _map_spec_path(path: str | None, piece: dict) -> str | None:
 
 
 def _build_piece_spec(
-    project: dict,
+    ctx: _ProjectEvaluator,
     piece: dict,
-    global_scope: dict,
-    pieces_by_id: dict,
     *,
+    phase: str = "full",
     prefix: str = "",
     include_ops: bool = True,
     visiting: frozenset | None = None,
@@ -305,23 +767,34 @@ def _build_piece_spec(
     visiting = visiting or frozenset()
     piece_id = piece.get("id", "")
     base = piece.get("name", "") or "piece"
+    shape_only = phase == "shape"
     if not isinstance(base, str) or not base.strip():
         raise EditorError("Piece name must not be empty", path=_sub(prefix, "name"), code="validation")
 
-    try:
-        scope = _evaluate_variables(
-            piece.get("localVariables", []),
-            base=global_scope,
-            scope_name=_sub(prefix, "localVariables"),
-        )
-    except EditorError:
-        raise
+    scope = ctx.local_scope(piece, prefix)
 
-    # Points (coordinates may reference other points as [name].x / [name].y)
+    def num(expr, path, *, length=False, default=None, name=None, allow_self=False):
+        return ctx.num_expr(
+            piece,
+            expr,
+            scope,
+            path,
+            length=length,
+            default=default,
+            name=name,
+            allow_self=allow_self,
+        )
+
+    def opt_num(expr, path, *, length=False, allow_self=False):
+        return ctx.optional_num_expr(
+            piece, expr, scope, path, length=length, allow_self=allow_self
+        )
+
+    # Points (coordinates may reference points anywhere in the project)
     points_spec = {}
     points_by_id = {}
     points_by_name = {}
-    raw_points = _PointCoordinateResolver(piece, scope, prefix).evaluate_all()
+    raw_points = ctx.evaluate_points(piece, prefix)
     for point_data in raw_points:
         point_id = point_data["id"]
         name = point_data["name"]
@@ -339,11 +812,18 @@ def _build_piece_spec(
         raise EditorError("Choose a start point", path=_sub(start_path, "pointId"), code="validation")
     if start_point_id not in points_by_id:
         raise EditorError("Start point does not exist", path=_sub(start_path, "pointId"), code="validation")
-    corner_radius = _optional_num_expr(
-        start.get("cornerRadius", ""), scope, _sub(start_path, "cornerRadius"), length=True
+    corner_radius = opt_num(
+        start.get("cornerRadius", ""), _sub(start_path, "cornerRadius"), length=True, allow_self=False
     )
-    corner_allowance = _optional_num_expr(
-        start.get("cornerAllowance", ""), scope, _sub(start_path, "cornerAllowance"), length=True
+    corner_allowance = (
+        None
+        if shape_only
+        else opt_num(
+            start.get("cornerAllowance", ""),
+            _sub(start_path, "cornerAllowance"),
+            length=True,
+            allow_self=True,
+        )
     )
     if corner_allowance is not None and corner_radius is None:
         raise EditorError(
@@ -366,35 +846,66 @@ def _build_piece_spec(
         if raw_folds is None:
             raw_folds = []
         if not isinstance(raw_folds, list):
-            raise EditorError("folds must be a list of width expressions", path=_sub(cpath, "folds"), code="validation")
+            raise EditorError(
+                "folds must be a list of width expressions",
+                path=_sub(cpath, "folds"),
+                code="validation",
+            )
         folds_spec = []
-        for fold_index, fold_expr in enumerate(raw_folds):
-            fpath = _sub(cpath, f"folds[{fold_index}]")
-            width = _num_expr(fold_expr, scope, fpath, length=True, name="Fold width")
-            if width <= 0.0:
-                raise EditorError("Fold width must be positive", path=fpath, code="validation")
-            folds_spec.append(float(width))
-        if folds_spec:
+        if not shape_only:
+            for fold_index, fold_expr in enumerate(raw_folds):
+                fpath = _sub(cpath, f"folds[{fold_index}]")
+                width = num(
+                    fold_expr, fpath, length=True, name="Fold width", allow_self=True
+                )
+                if width <= 0.0:
+                    raise EditorError("Fold width must be positive", path=fpath, code="validation")
+                folds_spec.append(float(width))
+        if shape_only:
+            allowance = 0.0
+        elif folds_spec:
             allowance = float(sum(folds_spec))
         else:
-            allowance = _num_expr(
-                conn.get("allowance", "0"), scope, _sub(cpath, "allowance"), length=True, default="0"
+            allowance = num(
+                conn.get("allowance", "0"),
+                _sub(cpath, "allowance"),
+                length=True,
+                default="0",
+                allow_self=True,
             )
-        c_radius = _optional_num_expr(conn.get("cornerRadius", ""), scope, _sub(cpath, "cornerRadius"), length=True)
-        c_allowance = _optional_num_expr(
-            conn.get("cornerAllowance", ""), scope, _sub(cpath, "cornerAllowance"), length=True
+        c_radius = opt_num(
+            conn.get("cornerRadius", ""), _sub(cpath, "cornerRadius"), length=True, allow_self=False
+        )
+        c_allowance = (
+            None
+            if shape_only
+            else opt_num(
+                conn.get("cornerAllowance", ""),
+                _sub(cpath, "cornerAllowance"),
+                length=True,
+                allow_self=True,
+            )
         )
         notches_spec = []
-        for notch_index, notch in enumerate(conn.get("notches", [])):
-            npath = _sub(cpath, f"notches[{notch_index}]")
-            mode = notch.get("mode", "at")
-            value = _num_expr(
-                notch.get("value", ""), scope, _sub(npath, "value"), length=(mode == "distance"), name="value"
-            )
-            if mode == "at":
-                notches_spec.append({"at": value, "distance": None, "label": _label(notch.get("label", ""))})
-            else:
-                notches_spec.append({"at": None, "distance": value, "label": _label(notch.get("label", ""))})
+        if not shape_only:
+            for notch_index, notch in enumerate(conn.get("notches", [])):
+                npath = _sub(cpath, f"notches[{notch_index}]")
+                mode = notch.get("mode", "at")
+                value = num(
+                    notch.get("value", ""),
+                    _sub(npath, "value"),
+                    length=(mode == "distance"),
+                    name="value",
+                    allow_self=True,
+                )
+                if mode == "at":
+                    notches_spec.append(
+                        {"at": value, "distance": None, "label": _label(notch.get("label", ""))}
+                    )
+                else:
+                    notches_spec.append(
+                        {"at": None, "distance": value, "label": _label(notch.get("label", ""))}
+                    )
         label = _label(conn.get("label", ""))
         fold = bool(conn.get("fold", False))
 
@@ -415,7 +926,17 @@ def _build_piece_spec(
             )
             continue
 
-        if kind in ("line", "parabola", "catenary", "tangent_arc", "biarc", "arc", "polyline", "spline", "arc3"):
+        if kind in (
+            "line",
+            "parabola",
+            "catenary",
+            "tangent_arc",
+            "biarc",
+            "arc",
+            "polyline",
+            "spline",
+            "arc3",
+        ):
             pass
         else:
             raise EditorError(f"Unknown connection type {kind!r}", path=_sub(cpath, "type"), code="validation")
@@ -433,7 +954,11 @@ def _build_piece_spec(
                 fallback = conn.get("toPointId")
                 raw_ids = [fallback] if fallback else []
             if len(raw_ids) == 0:
-                raise EditorError("Choose at least one target point", path=_sub(cpath, "toPointIds"), code="validation")
+                raise EditorError(
+                    "Choose at least one target point",
+                    path=_sub(cpath, "toPointIds"),
+                    code="validation",
+                )
             if kind == "arc3" and len(raw_ids) != 2:
                 raise EditorError(
                     "Arc through 3 points needs exactly two target points",
@@ -451,12 +976,12 @@ def _build_piece_spec(
                 target_names.append(points_by_id[target_id]["name"])
             params = {}
             if kind == "polyline":
-                bend = _num_expr(
+                bend = num(
                     conn.get("bendRadius", "0"),
-                    scope,
                     _sub(cpath, "bendRadius"),
                     length=True,
                     default="0",
+                    allow_self=False,
                 )
                 if bend < 0:
                     raise EditorError(
@@ -466,11 +991,11 @@ def _build_piece_spec(
                     )
                 params["bend_radius"] = bend
             elif kind == "spline":
-                tension = _num_expr(
+                tension = num(
                     conn.get("tension", "0.5"),
-                    scope,
                     _sub(cpath, "tension"),
                     default="0.5",
+                    allow_self=False,
                 )
                 if not 0.0 <= tension <= 1.0:
                     raise EditorError(
@@ -502,19 +1027,41 @@ def _build_piece_spec(
             raise EditorError("Target point does not exist", path=_sub(cpath, "toPointId"), code="validation")
         params = {}
         if kind in ("parabola", "catenary"):
-            params["sag"] = _num_expr(conn.get("sag", ""), scope, _sub(cpath, "sag"), length=True, name="sag")
+            params["sag"] = num(
+                conn.get("sag", ""), _sub(cpath, "sag"), length=True, name="sag", allow_self=False
+            )
         elif kind == "biarc":
-            split = _num_expr(conn.get("split", "0.5"), scope, _sub(cpath, "split"), default="0.5")
+            split = num(
+                conn.get("split", "0.5"),
+                _sub(cpath, "split"),
+                default="0.5",
+                allow_self=False,
+            )
             if not 0.0 < split < 1.0:
-                raise EditorError("split must be strictly between 0 and 1", path=_sub(cpath, "split"), code="validation")
+                raise EditorError(
+                    "split must be strictly between 0 and 1",
+                    path=_sub(cpath, "split"),
+                    code="validation",
+                )
             params["split"] = split
         elif kind == "arc":
-            radius = _optional_num_expr(conn.get("arcRadius", ""), scope, _sub(cpath, "arcRadius"), length=True)
+            radius = opt_num(
+                conn.get("arcRadius", ""),
+                _sub(cpath, "arcRadius"),
+                length=True,
+                allow_self=False,
+            )
             if radius is not None and radius <= 0.0:
-                raise EditorError("Arc radius must be positive", path=_sub(cpath, "arcRadius"), code="validation")
+                raise EditorError(
+                    "Arc radius must be positive",
+                    path=_sub(cpath, "arcRadius"),
+                    code="validation",
+                )
             side = conn.get("arcSide") or "left"
             if side not in ("left", "right"):
-                raise EditorError("Arc side must be left or right", path=_sub(cpath, "arcSide"), code="validation")
+                raise EditorError(
+                    "Arc side must be left or right", path=_sub(cpath, "arcSide"), code="validation"
+                )
             params = {"radius": radius, "side": side, "large_arc": bool(conn.get("arcLarge", False))}
         connections_spec.append(
             {
@@ -533,158 +1080,281 @@ def _build_piece_spec(
 
     # Internal seams (sewing/attachment guides drawn inside the piece)
     internal_seams_spec = []
-    _seam_kinds = {"line", "polyline", "spline", "arc", "arc3", "parabola", "catenary"}
-    _seam_required = {"line": 2, "arc": 2, "parabola": 2, "catenary": 2, "arc3": 3}
-    for seam_index, seam_def in enumerate(piece.get("internalSeams", [])):
-        spath = _sub(prefix, f"internalSeams[{seam_index}]")
-        seam_kind = seam_def.get("kind", "spline")
-        if seam_kind not in _seam_kinds:
-            raise EditorError(f"Unknown internal seam kind {seam_kind!r}", path=_sub(spath, "kind"), code="validation")
-        raw_nodes = seam_def.get("nodes", [])
-        if not isinstance(raw_nodes, list):
-            raise EditorError("Internal seam nodes must be a list", path=_sub(spath, "nodes"), code="validation")
-        if seam_kind in _seam_required and len(raw_nodes) != _seam_required[seam_kind]:
-            raise EditorError(
-                f"{seam_kind} seam needs exactly {_seam_required[seam_kind]} nodes",
-                path=_sub(spath, "nodes"),
-                code="validation",
+    if not shape_only:
+        _seam_kinds = {"line", "polyline", "spline", "arc", "arc3", "parabola", "catenary"}
+        _seam_required = {"line": 2, "arc": 2, "parabola": 2, "catenary": 2, "arc3": 3}
+        for seam_index, seam_def in enumerate(piece.get("internalSeams", [])):
+            spath = _sub(prefix, f"internalSeams[{seam_index}]")
+            seam_kind = seam_def.get("kind", "spline")
+            if seam_kind not in _seam_kinds:
+                raise EditorError(
+                    f"Unknown internal seam kind {seam_kind!r}",
+                    path=_sub(spath, "kind"),
+                    code="validation",
+                )
+            raw_nodes = seam_def.get("nodes", [])
+            if not isinstance(raw_nodes, list):
+                raise EditorError(
+                    "Internal seam nodes must be a list",
+                    path=_sub(spath, "nodes"),
+                    code="validation",
+                )
+            if seam_kind in _seam_required and len(raw_nodes) != _seam_required[seam_kind]:
+                raise EditorError(
+                    f"{seam_kind} seam needs exactly {_seam_required[seam_kind]} nodes",
+                    path=_sub(spath, "nodes"),
+                    code="validation",
+                )
+            if len(raw_nodes) < 2:
+                raise EditorError(
+                    "Internal seam needs at least two nodes",
+                    path=_sub(spath, "nodes"),
+                    code="validation",
+                )
+            seam_nodes_spec = []
+            for node_index, node in enumerate(raw_nodes):
+                npath = _sub(spath, f"nodes[{node_index}]")
+                nx = num(
+                    node.get("x", ""), _sub(npath, "x"), length=True, name="x", allow_self=True
+                )
+                ny = num(
+                    node.get("y", ""), _sub(npath, "y"), length=True, name="y", allow_self=True
+                )
+                seam_nodes_spec.append([nx, ny])
+            seam_params = {}
+            if seam_kind == "polyline":
+                bend = num(
+                    seam_def.get("bendRadius", "0"),
+                    _sub(spath, "bendRadius"),
+                    length=True,
+                    default="0",
+                    allow_self=True,
+                )
+                if bend < 0.0:
+                    raise EditorError(
+                        "Bend radius must not be negative",
+                        path=_sub(spath, "bendRadius"),
+                        code="validation",
+                    )
+                seam_params["bend_radius"] = bend
+            elif seam_kind == "spline":
+                tension = num(
+                    seam_def.get("tension", "0.5"),
+                    _sub(spath, "tension"),
+                    default="0.5",
+                    allow_self=True,
+                )
+                if not 0.0 <= tension <= 1.0:
+                    raise EditorError(
+                        "Tension must be between 0 and 1",
+                        path=_sub(spath, "tension"),
+                        code="validation",
+                    )
+                seam_params["tension"] = tension
+            elif seam_kind in ("parabola", "catenary"):
+                seam_params["sag"] = num(
+                    seam_def.get("sag", ""),
+                    _sub(spath, "sag"),
+                    length=True,
+                    name="sag",
+                    allow_self=True,
+                )
+            elif seam_kind == "arc":
+                radius = opt_num(
+                    seam_def.get("arcRadius", ""),
+                    _sub(spath, "arcRadius"),
+                    length=True,
+                    allow_self=True,
+                )
+                if radius is not None and radius <= 0.0:
+                    raise EditorError(
+                        "Arc radius must be positive",
+                        path=_sub(spath, "arcRadius"),
+                        code="validation",
+                    )
+                side = seam_def.get("arcSide") or "left"
+                if side not in ("left", "right"):
+                    raise EditorError(
+                        "Arc side must be left or right", path=_sub(spath, "arcSide"), code="validation"
+                    )
+                seam_params = {
+                    "radius": radius,
+                    "side": side,
+                    "large_arc": bool(seam_def.get("arcLarge", False)),
+                }
+            seam_notches = []
+            for notch_index, notch in enumerate(seam_def.get("notches", [])):
+                npath = _sub(spath, f"notches[{notch_index}]")
+                mode = notch.get("mode", "at")
+                value = num(
+                    notch.get("value", ""),
+                    _sub(npath, "value"),
+                    length=(mode == "distance"),
+                    name="value",
+                    allow_self=True,
+                )
+                if mode == "at":
+                    seam_notches.append(
+                        {"at": value, "distance": None, "label": _label(notch.get("label", ""))}
+                    )
+                else:
+                    seam_notches.append(
+                        {"at": None, "distance": value, "label": _label(notch.get("label", ""))}
+                    )
+            internal_seams_spec.append(
+                {
+                    "kind": seam_kind,
+                    "label": _label(seam_def.get("label", "")),
+                    "nodes": seam_nodes_spec,
+                    "params": seam_params,
+                    "notches": seam_notches,
+                }
             )
-        if len(raw_nodes) < 2:
-            raise EditorError("Internal seam needs at least two nodes", path=_sub(spath, "nodes"), code="validation")
-        seam_nodes_spec = []
-        for node_index, node in enumerate(raw_nodes):
-            npath = _sub(spath, f"nodes[{node_index}]")
-            nx = _num_expr(node.get("x", ""), scope, _sub(npath, "x"), length=True, name="x")
-            ny = _num_expr(node.get("y", ""), scope, _sub(npath, "y"), length=True, name="y")
-            seam_nodes_spec.append([nx, ny])
-        seam_params = {}
-        if seam_kind == "polyline":
-            bend = _num_expr(
-                seam_def.get("bendRadius", "0"), scope, _sub(spath, "bendRadius"), length=True, default="0"
-            )
-            if bend < 0.0:
-                raise EditorError("Bend radius must not be negative", path=_sub(spath, "bendRadius"), code="validation")
-            seam_params["bend_radius"] = bend
-        elif seam_kind == "spline":
-            tension = _num_expr(seam_def.get("tension", "0.5"), scope, _sub(spath, "tension"), default="0.5")
-            if not 0.0 <= tension <= 1.0:
-                raise EditorError("Tension must be between 0 and 1", path=_sub(spath, "tension"), code="validation")
-            seam_params["tension"] = tension
-        elif seam_kind in ("parabola", "catenary"):
-            seam_params["sag"] = _num_expr(
-                seam_def.get("sag", ""), scope, _sub(spath, "sag"), length=True, name="sag"
-            )
-        elif seam_kind == "arc":
-            radius = _optional_num_expr(seam_def.get("arcRadius", ""), scope, _sub(spath, "arcRadius"), length=True)
-            if radius is not None and radius <= 0.0:
-                raise EditorError("Arc radius must be positive", path=_sub(spath, "arcRadius"), code="validation")
-            side = seam_def.get("arcSide") or "left"
-            if side not in ("left", "right"):
-                raise EditorError("Arc side must be left or right", path=_sub(spath, "arcSide"), code="validation")
-            seam_params = {"radius": radius, "side": side, "large_arc": bool(seam_def.get("arcLarge", False))}
-        seam_notches = []
-        for notch_index, notch in enumerate(seam_def.get("notches", [])):
-            npath = _sub(spath, f"notches[{notch_index}]")
-            mode = notch.get("mode", "at")
-            value = _num_expr(
-                notch.get("value", ""), scope, _sub(npath, "value"), length=(mode == "distance"), name="value"
-            )
-            if mode == "at":
-                seam_notches.append({"at": value, "distance": None, "label": _label(notch.get("label", ""))})
-            else:
-                seam_notches.append({"at": None, "distance": value, "label": _label(notch.get("label", ""))})
-        internal_seams_spec.append(
-            {
-                "kind": seam_kind,
-                "label": _label(seam_def.get("label", "")),
-                "nodes": seam_nodes_spec,
-                "params": seam_params,
-                "notches": seam_notches,
-            }
-        )
 
     # Holes
     holes_spec = []
-    for index, hole in enumerate(piece.get("holes", [])):
-        hpath = _sub(prefix, f"holes[{index}]")
-        allowance = _optional_num_expr(hole.get("allowance", ""), scope, _sub(hpath, "allowance"), length=True)
-        h_label = _label(hole.get("label", ""))
-        join_style = hole.get("joinStyle") or None
-        miter_limit = _optional_num_expr(hole.get("miterLimit", ""), scope, _sub(hpath, "miterLimit"))
-        kind = hole.get("kind")
-        if kind == "polygon":
-            polygon = []
-            for point_index, point in enumerate(hole.get("points", [])):
-                ppath = _sub(hpath, f"points[{point_index}]")
-                x_mm = _num_expr(point.get("x", ""), scope, _sub(ppath, "x"), length=True, name="x")
-                y_mm = _num_expr(point.get("y", ""), scope, _sub(ppath, "y"), length=True, name="y")
-                polygon.append([x_mm, y_mm])
-            contour = {"kind": "polygon", "points": polygon}
-        elif kind == "piece":
-            target_id = hole.get("pieceId")
-            if not target_id:
-                raise EditorError("Choose a contour piece", path=_sub(hpath, "pieceId"), code="validation")
-            if target_id not in pieces_by_id:
-                raise EditorError("Contour piece does not exist", path=_sub(hpath, "pieceId"), code="validation")
-            if target_id in visiting or target_id == piece_id:
-                raise EditorError("Cyclic hole contour reference", path=_sub(hpath, "pieceId"), code="validation")
-            target = pieces_by_id[target_id]
-            if target.get("operations") or target.get("annotations"):
+    if not shape_only:
+        for index, hole in enumerate(piece.get("holes", [])):
+            hpath = _sub(prefix, f"holes[{index}]")
+            allowance = opt_num(
+                hole.get("allowance", ""),
+                _sub(hpath, "allowance"),
+                length=True,
+                allow_self=True,
+            )
+            h_label = _label(hole.get("label", ""))
+            join_style = hole.get("joinStyle") or None
+            miter_limit = opt_num(
+                hole.get("miterLimit", ""), _sub(hpath, "miterLimit"), allow_self=True
+            )
+            kind = hole.get("kind")
+            if kind == "polygon":
+                polygon = []
+                for point_index, point in enumerate(hole.get("points", [])):
+                    ppath = _sub(hpath, f"points[{point_index}]")
+                    x_mm = num(
+                        point.get("x", ""), _sub(ppath, "x"), length=True, name="x", allow_self=True
+                    )
+                    y_mm = num(
+                        point.get("y", ""), _sub(ppath, "y"), length=True, name="y", allow_self=True
+                    )
+                    polygon.append([x_mm, y_mm])
+                contour = {"kind": "polygon", "points": polygon}
+            elif kind == "piece":
+                target_id = hole.get("pieceId")
+                if not target_id:
+                    raise EditorError(
+                        "Choose a contour piece", path=_sub(hpath, "pieceId"), code="validation"
+                    )
+                if target_id not in ctx.pieces_by_id:
+                    raise EditorError(
+                        "Contour piece does not exist",
+                        path=_sub(hpath, "pieceId"),
+                        code="validation",
+                    )
+                if target_id in visiting or target_id == piece_id:
+                    raise EditorError(
+                        "Cyclic hole contour reference",
+                        path=_sub(hpath, "pieceId"),
+                        code="validation",
+                    )
+                target = ctx.pieces_by_id[target_id]
+                if target.get("operations") or target.get("annotations"):
+                    raise EditorError(
+                        "Hole contour piece cannot have post-build operations or annotations",
+                        path=_sub(hpath, "pieceId"),
+                        code="validation",
+                    )
+                nested_spec, _ = _build_piece_spec(
+                    ctx,
+                    target,
+                    phase="full",
+                    prefix=_sub(hpath, "contour"),
+                    include_ops=False,
+                    visiting=visiting | {piece_id},
+                    _nested=True,
+                )
+                contour = {"kind": "piece", "spec": nested_spec}
+            else:
                 raise EditorError(
-                    "Hole contour piece cannot have post-build operations or annotations",
-                    path=_sub(hpath, "pieceId"),
+                    "Hole kind must be polygon or piece",
+                    path=_sub(hpath, "kind"),
                     code="validation",
                 )
-            nested_spec, _ = _build_piece_spec(
-                project,
-                target,
-                global_scope,
-                pieces_by_id,
-                prefix=_sub(hpath, "contour"),
-                include_ops=False,
-                visiting=visiting | {piece_id},
-                _nested=True,
+            holes_spec.append(
+                {
+                    "contour": contour,
+                    "allowance": allowance,
+                    "label": h_label,
+                    "join_style": join_style,
+                    "miter_limit": miter_limit,
+                }
             )
-            contour = {"kind": "piece", "spec": nested_spec}
-        else:
-            raise EditorError("Hole kind must be polygon or piece", path=_sub(hpath, "kind"), code="validation")
-        holes_spec.append(
-            {
-                "contour": contour,
-                "allowance": allowance,
-                "label": h_label,
-                "join_style": join_style,
-                "miter_limit": miter_limit,
-            }
-        )
 
     # Settings
     settings = piece.get("settings") or {}
     spath = _sub(prefix, "settings")
     join_style = settings.get("joinStyle", "miter")
     if join_style not in ("miter", "bevel", "round"):
-        raise EditorError("join_style must be 'miter', 'bevel' or 'round'", path=_sub(spath, "joinStyle"), code="validation")
+        raise EditorError(
+            "join_style must be 'miter', 'bevel' or 'round'",
+            path=_sub(spath, "joinStyle"),
+            code="validation",
+        )
     offset_side = settings.get("offsetSide", "left")
     miter_unequal_allowances = bool(settings.get("miterUnequalAllowances", False))
     if offset_side not in ("left", "right"):
-        raise EditorError("offset_side must be 'left' or 'right'", path=_sub(spath, "offsetSide"), code="validation")
-    miter_limit = _num_expr(settings.get("miterLimit", "4"), scope, _sub(spath, "miterLimit"), default="4")
+        raise EditorError(
+            "offset_side must be 'left' or 'right'",
+            path=_sub(spath, "offsetSide"),
+            code="validation",
+        )
+    if shape_only:
+        miter_limit = 4.0
+    else:
+        miter_limit = num(
+            settings.get("miterLimit", "4"),
+            _sub(spath, "miterLimit"),
+            default="4",
+            allow_self=True,
+        )
     if miter_limit <= 1.0:
-        raise EditorError("miter_limit must be greater than 1", path=_sub(spath, "miterLimit"), code="validation")
+        raise EditorError(
+            "miter_limit must be greater than 1",
+            path=_sub(spath, "miterLimit"),
+            code="validation",
+        )
     # tolerance is always in millimetres, never scaled by the project unit
-    tolerance = _num_expr(settings.get("tolerance", "0.02"), scope, _sub(spath, "tolerance"), default="0.02")
+    tolerance = num(
+        settings.get("tolerance", "0.02"),
+        _sub(spath, "tolerance"),
+        default="0.02",
+        allow_self=False,
+    )
     if tolerance <= 0.0:
-        raise EditorError("tolerance must be a positive number of mm", path=_sub(spath, "tolerance"), code="validation")
+        raise EditorError(
+            "tolerance must be a positive number of mm",
+            path=_sub(spath, "tolerance"),
+            code="validation",
+        )
 
     # Metadata
     metadata = piece.get("metadata") or {}
     mpath = _sub(prefix, "metadata")
     quantity = metadata.get("quantity", 1)
     if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
-        raise EditorError("Quantity must be a positive integer", path=_sub(mpath, "quantity"), code="validation")
+        raise EditorError(
+            "Quantity must be a positive integer",
+            path=_sub(mpath, "quantity"),
+            code="validation",
+        )
     grainline = metadata.get("grainline") or None
     if grainline not in (None, "vertical", "horizontal"):
-        raise EditorError("grainline must be vertical, horizontal or empty", path=_sub(mpath, "grainline"), code="validation")
+        raise EditorError(
+            "grainline must be vertical, horizontal or empty",
+            path=_sub(mpath, "grainline"),
+            code="validation",
+        )
 
     # Post-build operations
     operations_spec = []
@@ -693,9 +1363,15 @@ def _build_piece_spec(
             opath = _sub(prefix, f"operations[{index}]")
             kind = op.get("type")
             if kind == "add_notch":
+                if shape_only:
+                    continue
                 mode = op.get("mode", "at")
-                value = _num_expr(
-                    op.get("value", ""), scope, _sub(opath, "value"), length=(mode == "distance"), name="value"
+                value = num(
+                    op.get("value", ""),
+                    _sub(opath, "value"),
+                    length=(mode == "distance"),
+                    name="value",
+                    allow_self=True,
                 )
                 operations_spec.append(
                     {
@@ -707,20 +1383,50 @@ def _build_piece_spec(
                     }
                 )
             elif kind == "add_dart":
+                if shape_only:
+                    continue
                 mode = op.get("mode", "at")
-                value = _num_expr(
-                    op.get("value", ""), scope, _sub(opath, "value"), length=(mode == "distance"), name="value"
+                value = num(
+                    op.get("value", ""),
+                    _sub(opath, "value"),
+                    length=(mode == "distance"),
+                    name="value",
+                    allow_self=True,
                 )
-                width = _num_expr(op.get("width", ""), scope, _sub(opath, "width"), length=True, name="width")
+                width = num(
+                    op.get("width", ""),
+                    _sub(opath, "width"),
+                    length=True,
+                    name="width",
+                    allow_self=True,
+                )
                 apex_mode = op.get("apexMode", "depth")
                 if apex_mode == "depth":
-                    depth = _num_expr(op.get("depth", ""), scope, _sub(opath, "depth"), length=True, name="depth")
+                    depth = num(
+                        op.get("depth", ""),
+                        _sub(opath, "depth"),
+                        length=True,
+                        name="depth",
+                        allow_self=True,
+                    )
                     apex = None
                 else:
                     depth = None
                     apex = [
-                        _num_expr(op.get("apexX", ""), scope, _sub(opath, "apexX"), length=True, name="apex x"),
-                        _num_expr(op.get("apexY", ""), scope, _sub(opath, "apexY"), length=True, name="apex y"),
+                        num(
+                            op.get("apexX", ""),
+                            _sub(opath, "apexX"),
+                            length=True,
+                            name="apex x",
+                            allow_self=True,
+                        ),
+                        num(
+                            op.get("apexY", ""),
+                            _sub(opath, "apexY"),
+                            length=True,
+                            name="apex y",
+                            allow_self=True,
+                        ),
                     ]
                 operations_spec.append(
                     {
@@ -737,47 +1443,113 @@ def _build_piece_spec(
             elif kind in ("mirror_join", "mirror"):
                 axis = op.get("axis", "x")
                 if axis not in ("x", "y"):
-                    raise EditorError("axis must be 'x' or 'y'", path=_sub(opath, "axis"), code="validation")
-                at = _num_expr(op.get("at", "0"), scope, _sub(opath, "at"), length=True, default="0")
+                    raise EditorError(
+                        "axis must be 'x' or 'y'",
+                        path=_sub(opath, "axis"),
+                        code="validation",
+                    )
+                at = num(
+                    op.get("at", "0"),
+                    _sub(opath, "at"),
+                    length=True,
+                    default="0",
+                    allow_self=False,
+                )
                 operations_spec.append({"type": kind, "axis": axis, "at": at})
             elif kind == "rotate":
-                angle = _num_expr(op.get("angle", ""), scope, _sub(opath, "angle"), name="angle")
+                angle = num(
+                    op.get("angle", ""),
+                    _sub(opath, "angle"),
+                    name="angle",
+                    allow_self=False,
+                )
                 origin = [
-                    _num_expr(op.get("originX", "0"), scope, _sub(opath, "originX"), length=True, default="0"),
-                    _num_expr(op.get("originY", "0"), scope, _sub(opath, "originY"), length=True, default="0"),
+                    num(
+                        op.get("originX", "0"),
+                        _sub(opath, "originX"),
+                        length=True,
+                        default="0",
+                        allow_self=False,
+                    ),
+                    num(
+                        op.get("originY", "0"),
+                        _sub(opath, "originY"),
+                        length=True,
+                        default="0",
+                        allow_self=False,
+                    ),
                 ]
                 operations_spec.append({"type": "rotate", "angle": angle, "origin": origin})
             elif kind == "translate":
-                dx = _num_expr(op.get("dx", "0"), scope, _sub(opath, "dx"), length=True, default="0")
-                dy = _num_expr(op.get("dy", "0"), scope, _sub(opath, "dy"), length=True, default="0")
+                dx = num(
+                    op.get("dx", "0"),
+                    _sub(opath, "dx"),
+                    length=True,
+                    default="0",
+                    allow_self=False,
+                )
+                dy = num(
+                    op.get("dy", "0"),
+                    _sub(opath, "dy"),
+                    length=True,
+                    default="0",
+                    allow_self=False,
+                )
                 operations_spec.append({"type": "translate", "dx": dx, "dy": dy})
             elif kind == "rename":
+                if shape_only:
+                    continue
                 name = _nonempty(op.get("name", ""))
                 if not name:
-                    raise EditorError("name is required", path=_sub(opath, "name"), code="validation")
-                operations_spec.append({"type": "rename", "name": name, "label": _label(op.get("label", ""))})
+                    raise EditorError(
+                        "name is required", path=_sub(opath, "name"), code="validation"
+                    )
+                operations_spec.append(
+                    {"type": "rename", "name": name, "label": _label(op.get("label", ""))}
+                )
             else:
-                raise EditorError(f"Unknown operation type {kind!r}", path=_sub(opath, "type"), code="validation")
+                raise EditorError(
+                    f"Unknown operation type {kind!r}",
+                    path=_sub(opath, "type"),
+                    code="validation",
+                )
 
     # Free annotations
     annotations_spec = []
-    if include_ops:
+    if include_ops and not shape_only:
         for index, ann in enumerate(piece.get("annotations", [])):
             apath = _sub(prefix, f"annotations[{index}]")
-            x_mm = _num_expr(ann.get("x", ""), scope, _sub(apath, "x"), length=True, name="x")
-            y_mm = _num_expr(ann.get("y", ""), scope, _sub(apath, "y"), length=True, name="y")
+            x_mm = num(
+                ann.get("x", ""), _sub(apath, "x"), length=True, name="x", allow_self=True
+            )
+            y_mm = num(
+                ann.get("y", ""), _sub(apath, "y"), length=True, name="y", allow_self=True
+            )
             size_value = ann.get("size", "")
             if size_value is None or (isinstance(size_value, str) and not size_value.strip()):
                 size_mm = None
             else:
-                size_mm = _num_expr(size_value, scope, _sub(apath, "size"), length=True, name="size")
-            rotation = _num_expr(ann.get("rotation", "0"), scope, _sub(apath, "rotation"), default="0")
+                size_mm = num(
+                    size_value, _sub(apath, "size"), length=True, name="size", allow_self=True
+                )
+            rotation = num(
+                ann.get("rotation", "0"),
+                _sub(apath, "rotation"),
+                default="0",
+                allow_self=True,
+            )
             anchor = ann.get("anchor", "start")
             if anchor not in ("start", "middle", "end"):
-                raise EditorError("anchor must be start, middle or end", path=_sub(apath, "anchor"), code="validation")
+                raise EditorError(
+                    "anchor must be start, middle or end",
+                    path=_sub(apath, "anchor"),
+                    code="validation",
+                )
             color = ann.get("color", "#222222")
             if not isinstance(color, str) or not color.strip():
-                raise EditorError("Color must not be empty", path=_sub(apath, "color"), code="validation")
+                raise EditorError(
+                    "Color must not be empty", path=_sub(apath, "color"), code="validation"
+                )
             annotations_spec.append(
                 {
                     "text": ann.get("text", ""),
@@ -821,21 +1593,9 @@ def _build_piece_spec(
     return spec, {"points": raw_points}
 
 
-def _build_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id: dict):
-    """Build one piece; raises EditorError with editor-field paths."""
-    prefix = ""
-    spec, info = _build_piece_spec(project, piece, global_scope, pieces_by_id, prefix=prefix)
-    try:
-        result = mp.build_from_spec(spec)
-    except mp.PieceSpecError as exc:
-        old_path = exc.path or "build"
-        reason = str(exc)
-        if old_path and reason.startswith(old_path + ": "):
-            reason = reason[len(old_path) + 1 :]
-        raise EditorError(reason, path=_map_spec_path(exc.path or "build", piece), code="library") from None
-    except ValueError as exc:
-        raise EditorError(str(exc), path="build", code="library") from None
-    return result, info
+def _build_piece(ctx: _ProjectEvaluator, piece: dict):
+    """Build one piece through the evaluator; raises EditorError with editor-field paths."""
+    return ctx.build_final_result(piece)
 
 
 def _local_cut_paths_mm(result, low) -> list[list[list[float]]]:
@@ -958,18 +1718,10 @@ def _preview_for_result(project: dict, result, raw_points: list[dict], edges: li
     }
 
 
-def _raw_points_for_error(piece: dict, global_scope: dict) -> list[dict]:
+def _raw_points_for_error(ctx: _ProjectEvaluator, piece: dict) -> list[dict]:
     """Best-effort evaluation of point coordinates for the overlay when building fails."""
     try:
-        scope = _evaluate_variables(
-            piece.get("localVariables", []),
-            base=global_scope,
-            scope_name="localVariables",
-        )
-    except EditorError:
-        return []
-    try:
-        return _PointCoordinateResolver(piece, scope).evaluate_best_effort()
+        return ctx.evaluate_points(piece, "", best_effort=True)
     except EditorError:
         return []
 
@@ -1034,13 +1786,13 @@ def _measure_paths_json(project: dict, result) -> list[dict]:
     return paths
 
 
-def _evaluate_piece(project: dict, piece: dict, global_scope: dict, pieces_by_id: dict) -> dict:
+def _evaluate_piece(ctx: _ProjectEvaluator, project: dict, piece: dict) -> dict:
     mp.set_units(project["unit"])
     errors = []
     try:
-        result, info = _build_piece(project, piece, global_scope, pieces_by_id)
+        result, info = ctx.build_final_result(piece)
     except EditorError as exc:
-        raw_points = _raw_points_for_error(piece, global_scope)
+        raw_points = _raw_points_for_error(ctx, piece)
         return {
             "ok": False,
             "errors": [{"path": exc.path, "message": exc.message, "code": exc.code}],
@@ -1155,14 +1907,15 @@ def evaluate_project(payload: dict) -> dict:
             "seams": {},
         }
     pieces_by_id = {piece["id"]: piece for piece in project.get("pieces", [])}
+    ctx = _ProjectEvaluator(project, global_scope)
     evaluations = {}
     built = {}
     for piece in project.get("pieces", []):
-        evaluation = _evaluate_piece(project, piece, global_scope, pieces_by_id)
+        evaluation = _evaluate_piece(ctx, project, piece)
         evaluations[piece["id"]] = evaluation
         if evaluation["ok"]:
             try:
-                built[piece["id"]], _ = _build_piece(project, piece, global_scope, pieces_by_id)
+                built[piece["id"]], _ = ctx.build_final_result(piece)
             except EditorError:
                 # Should not happen after _evaluate_piece succeeded; be defensive.
                 pass
@@ -1173,19 +1926,9 @@ def evaluate_project(payload: dict) -> dict:
     return {"globalError": None, "pieces": evaluations, "seams": seams}
 
 
-def _sheet_piece_result(project, piece, global_scope, pieces_by_id, cache):
-    if piece["id"] in cache:
-        item = cache[piece["id"]]
-        if isinstance(item, EditorError):
-            raise item
-        return item
+def _sheet_piece_result(ctx: _ProjectEvaluator, project: dict, piece: dict):
     mp.set_units(project["unit"])
-    try:
-        result, _ = _build_piece(project, piece, global_scope, pieces_by_id)
-    except EditorError as exc:
-        cache[piece["id"]] = exc
-        raise
-    cache[piece["id"]] = result
+    result, _ = ctx.build_final_result(piece)
     return result
 
 
@@ -1194,6 +1937,7 @@ def _build_sheet(project: dict):
     mp.set_units(project["unit"])
     global_scope = _evaluate_variables(project.get("variables", []), scope_name="variables")
     pieces_by_id = {piece["id"]: piece for piece in project.get("pieces", [])}
+    ctx = _ProjectEvaluator(project, global_scope)
     sheet_def = project["sheet"]
     cfg = sheet_def["settings"]
     sheet = mp.Sheet(
@@ -1228,7 +1972,7 @@ def _build_sheet(project: dict):
             errors.append({"path": ipath, "message": "Piece definition no longer exists", "code": "reference"})
             continue
         try:
-            result = _sheet_piece_result(project, piece, global_scope, pieces_by_id, cache)
+            result = _sheet_piece_result(ctx, project, piece)
         except EditorError as exc:
             errors.append(
                 {
@@ -1355,8 +2099,8 @@ def evaluate_sheet(payload: dict) -> dict:
     }
 
 
-def _roll_piece_result(project, piece, global_scope, pieces_by_id, cache):
-    return _sheet_piece_result(project, piece, global_scope, pieces_by_id, cache)
+def _roll_piece_result(ctx: _ProjectEvaluator, project: dict, piece: dict):
+    return _sheet_piece_result(ctx, project, piece)
 
 
 def _build_roll(project: dict, roll: dict):
@@ -1364,7 +2108,8 @@ def _build_roll(project: dict, roll: dict):
     mp.set_units(project["unit"])
     global_scope = _evaluate_variables(project.get("variables", []), scope_name="variables")
     pieces_by_id = {piece["id"]: piece for piece in project.get("pieces", [])}
-    cache = {}
+    ctx = _ProjectEvaluator(project, global_scope)
+    cache = ctx
     placements = []
     errors = []
     warnings = []
@@ -1376,7 +2121,7 @@ def _build_roll(project: dict, roll: dict):
             errors.append({"path": f"{ppath}.pieceId", "message": "Piece definition no longer exists", "code": "reference"})
             continue
         try:
-            result = _roll_piece_result(project, piece, global_scope, pieces_by_id, cache)
+            result = _roll_piece_result(ctx, project, piece)
         except EditorError as exc:
             errors.append(
                 {
@@ -1524,14 +2269,14 @@ def auto_layout_roll(payload: dict) -> dict:
         piece_ids = [pid for pid in include if pid in pieces_by_id]
     if not piece_ids:
         raise EditorError("Select at least one piece for automatic layout", path="roll.includePieceIds", code="validation")
-    cache = {}
+    ctx = _ProjectEvaluator(project, global_scope)
     copies = []
     mapping = {}
     friendly_names = {}
     for piece_id in piece_ids:
         piece = pieces_by_id[piece_id]
         try:
-            result = _sheet_piece_result(project, piece, global_scope, pieces_by_id, cache)
+            result = _sheet_piece_result(ctx, project, piece)
         except EditorError as exc:
             raise EditorError(
                 f"Piece '{piece.get('label') or piece.get('name')}': {exc.message}",

@@ -45,6 +45,11 @@ drawn green, the last connection target amber and the active/selected point red.
 - Point coordinates are expressions; `W` and `H` can be changed at any time.
 - You can reference other points in expressions using `[name].x` and
   `[name].y`, for example `[1].x + 5` or `[2].y - H / 2`.
+- Other pieces can be referenced by technical name, e.g.
+  `'patch_pocket'[2].x`. To reuse a stitch length, write
+  `'Piece'(point1, point2, edge)`; omitting the piece name uses the current
+  piece, e.g. `(1, 2, A) / 2` means half of edge A from point 1 to point 2.
+  See [Piece editor](piece-editor.md#cross-piece-references-and-path-length).
 - If an expression is invalid or creates a circular reference, the piece
   becomes **invalid** in the inspector and the canvas shows a schematic of the
   current points/connections instead of a stale preview. Error messages include

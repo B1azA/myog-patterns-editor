@@ -34,7 +34,14 @@ piece-specific measurements without polluting other pieces.
 | Field | Meaning |
 | --- | --- |
 | **Variable name** | Valid identifier; must not start with `__`. |
-| **Variable expression** | Number or expression; may reference global/local variables. |
+| **Variable expression** | Number or expression; may reference global/local variables. Point references and piece length calls are intentionally not available in variable expressions. |
+
+Numeric fields in a piece (points, start corners, connections, folds,
+notches, internal seams, holes, operations, annotations and settings) also
+accept point references `[name].x` / `[name].y`, cross-piece references
+`'Piece'[name].x` / `.y` and path length calls `(point1, point2, edge)` or
+`'Piece'(point1, point2, edge)`. See
+[Piece editor](piece-editor.md#cross-piece-references-and-path-length).
 
 Renaming a variable automatically rewrites every expression that uses it (points, connections, folds, operations, annotations, internal seams, seam checks and other variable expressions). A local variable rename only touches its own piece; renaming a global skips pieces where a local variable shadows the old name. Use the `↑` / `↓` buttons next to each variable to reorder global or local variables without retyping them.
 

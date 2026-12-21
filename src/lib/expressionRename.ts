@@ -7,15 +7,111 @@ export function isValidVariableName(name: string): boolean {
   return IDENTIFIER_RE.test(name) && !name.startsWith("__");
 }
 
-/** Replace a variable identifier in an expression, skipping [point] references. */
+function readQuoted(text: string, start: number): number {
+  const quote = text[start];
+  let index = start + 1;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "\\" && index + 1 < text.length) {
+      index += 2;
+      continue;
+    }
+    if (char === quote) return index + 1;
+    index += 1;
+  }
+  return text.length;
+}
+
+function findMatching(text: string, start: number, opener: string, closer: string): number {
+  let depth = 0;
+  let index = start;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "'" || char === '"') {
+      index = readQuoted(text, index);
+      continue;
+    }
+    if (char === opener) depth += 1;
+    else if (char === closer) {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+    index += 1;
+  }
+  return text.length - 1;
+}
+
+function topLevelArgCount(content: string): number {
+  let commas = 0;
+  let depth = 0;
+  let index = 0;
+  while (index < content.length) {
+    const char = content[index];
+    if (char === "'" || char === '"') {
+      index = readQuoted(content, index);
+      continue;
+    }
+    if (char === "(" || char === "[") depth += 1;
+    else if (char === ")" || char === "]") depth -= 1;
+    if (char === "," && depth === 0) commas += 1;
+    index += 1;
+  }
+  return commas + 1;
+}
+
+/** Replace a variable identifier in an expression, skipping point refs, quoted piece names and length calls. */
 export function replaceIdentifier(expression: string, oldName: string, newName: string): string {
   if (!expression || !oldName || oldName === newName || RESERVED_FUNCTIONS.has(oldName)) return expression;
   const escaped = oldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const pattern = new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`, "g");
-  return expression
-    .split(/(\[[^\]]*\])/g)
-    .map((part, index) => (index % 2 === 1 ? part : part.replace(pattern, newName)))
-    .join("");
+  const replaceChunk = (chunk: string) => chunk.replace(pattern, newName);
+  let out = "";
+  let chunk = "";
+  const flush = () => {
+    if (chunk) {
+      out += replaceChunk(chunk);
+      chunk = "";
+    }
+  };
+  let index = 0;
+  const length = expression.length;
+  while (index < length) {
+    const char = expression[index];
+    if (char === "'" || char === '"') {
+      flush();
+      const end = readQuoted(expression, index);
+      out += expression.slice(index, end);
+      index = end;
+      continue;
+    }
+    if (char === "[") {
+      flush();
+      const end = findMatching(expression, index, "[", "]");
+      out += expression.slice(index, end + 1);
+      index = end + 1;
+      continue;
+    }
+    if (char === "(") {
+      let prevIndex = index - 1;
+      while (prevIndex >= 0 && expression[prevIndex].trim() === "") prevIndex -= 1;
+      const prev = prevIndex >= 0 ? expression[prevIndex] : "";
+      const canBeCall = !prev || !/[A-Za-z0-9_)\].]/.test(prev);
+      if (canBeCall) {
+        const end = findMatching(expression, index, "(", ")");
+        const content = expression.slice(index + 1, end);
+        if (topLevelArgCount(content) === 3) {
+          flush();
+          out += expression.slice(index, end + 1);
+          index = end + 1;
+          continue;
+        }
+      }
+    }
+    chunk += char;
+    index += 1;
+  }
+  flush();
+  return out;
 }
 
 function renamePieceReferences(piece: PieceDef, oldName: string, newName: string): void {

@@ -45,7 +45,9 @@ Each card in **Internal seams** offers:
 | **Nodes** | Ordered `x` / `y` expressions in project units. Polyline/spline accept arbitrary node counts (**+ Node**, reorder `↑`/`↓`, remove `✕`); fixed types show the required count. |
 | **Notches on this seam** | Optional notch marks along the seam (fraction 0–1 or distance in base units, with a label). They are drawn as ticks across the line and can be added by seam matching. |
 
-Nodes support variables and arithmetic expressions like other length fields.
+Nodes support variables, arithmetic expressions, point references such as
+`[1].x`, `'OtherPiece'[2].y`, and piece length calls such as `(1, 2, A)` or
+`'OtherPiece'(1, 2, A)`, like other numeric fields in the Piece inspector.
 Invalid expressions, wrong node counts or invalid curve parameters mark the
 piece **invalid** and show an error path such as `internalSeams[0].nodes` or
 `internalSeams[0].sag`.

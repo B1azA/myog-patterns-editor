@@ -105,8 +105,8 @@ git-ignored.
 
 The pinned library version in CI is `LIBRARY_REF` in
 `.github/workflows/ci.yml` and `.github/workflows/deploy.yml`. It is currently
-the full commit SHA of library `v0.0.12`
-(`b8c56042d835a44f8b3825969e4cbe17288a892a`), which works even if tags have not
+the full commit SHA of library `v0.0.13`
+(`0f4468c31343b148ae6b063f0df0f5f7dea7d10a`), which works even if tags have not
 been pushed yet; you can switch it to a tag name once the tag exists. Bump it
 when a newer library commit/tag is pushed.
 

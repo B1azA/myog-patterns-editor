@@ -17,9 +17,9 @@ export const HINTS: Record<string, string> = {
   "cut on fold edge": "This edge lies on a fold; it is drawn as a fold line and does not get a cut allowance across the fold.",
 
   // Points / start
-  pointName: "Unique name of the point inside this piece. Points are referenced by this name in [name].x / [name].y expressions and connection targets.",
-  pointX: "X coordinate expression in project units. You can use variables and reference other points as [name].x or [name].y.",
-  pointY: "Y coordinate expression in project units. You can use variables and reference other points as [name].x or [name].y.",
+  pointName: "Unique name of the point inside this piece. Points are referenced by this name in [name].x / [name].y expressions, 'Piece'[name].x / .y cross-piece references and connection targets.",
+  pointX: "X coordinate expression in project units. Use variables, points in this piece as [name].x / [name].y, points in another piece as 'Piece'[name].x / .y, and edge lengths as 'Piece'(point1, point2, edge).",
+  pointY: "Y coordinate expression in project units. Use variables, points in this piece as [name].x / [name].y, points in another piece as 'Piece'[name].x / .y, and edge lengths as 'Piece'(point1, point2, edge).",
   Point: "The start point where the chain of connections begins. Changing it changes which corner is first and how close connections return.",
   "Corner radius": "Rounds the corner at this point/edge joint with a circular fillet of this radius. Leave empty for a sharp corner.",
   "Corner allowance": "Seam allowance applied around the rounded corner. Requires a corner radius; empty inherits the edge allowance.",
@@ -68,7 +68,7 @@ export const HINTS: Record<string, string> = {
   internalSeamsHint: "Internal seam lines mark where another piece, strap or zipper is sewn onto this piece. They appear on the pattern, are exported, and can be compared in Seam matching.",
   internalSeamLabel: "Optional name for this internal seam, e.g. “Strap line”. Used in the seam matching picker and printed on the pattern.",
   internalSeamKind: "Geometry of the internal seam curve. Line, arc, parabola and catenary use two nodes; arc through 3 points uses three; polyline and spline accept any number of nodes.",
-  internalSeamNodes: "Nodes of the internal seam in project units. Edit x/y expressions, add or remove points, or reorder them. Coordinates support variables and expressions.",
+  internalSeamNodes: "Nodes of the internal seam in project units. Expressions support variables, [name].x/.y point references, 'Piece'[name].x/.y references into another piece, and (point1, point2, edge) or 'Piece'(point1, point2, edge) path lengths.",
   internalSeamBend: "Rounds internal bends of a polyline seam with this radius. 0 keeps sharp corners.",
   internalSeamTension: "Spline tightness between 0 (loose/round) and 1 (tight); 0.5 is the natural Catmull-Rom spline.",
   internalSeamSag: "Curvature depth of the parabola or catenary seam at the midpoint. Positive bulges to the left of the node direction, negative to the right.",
@@ -203,7 +203,7 @@ export const HINTS: Record<string, string> = {
   "Project name": "Name of the project saved in the .myogproj file.",
   wiki: "Open the user wiki with feature guides, a beginner tutorial and live examples in a new tab.",
   "Variable name": "Name used in expressions. Must be a valid identifier and not start with __.",
-  "Variable expression": "Expression or number evaluated for this variable. It may reference other variables.",
+  "Variable expression": "Expression or number evaluated for this variable. It may reference other variables; point references and piece length calls belong in piece numeric fields.",
 };
 
 export const CONNECTION_TYPE_HINTS: Record<string, string> = {

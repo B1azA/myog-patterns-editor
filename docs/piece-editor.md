@@ -59,6 +59,10 @@ use the fixed project base unit and **y grows downward**.
 Expressions support arithmetic (`+ - * / ** ( )`), functions `min`, `max`,
 `abs`, `sqrt`, `sin`, `cos`, `tan` (degrees) and `pi`, global and local
 variables, and references to other points: `[name].x` and `[name].y`.
+The same point references and piece length calls work in every numeric
+expression in the Piece inspector (start corners, connections, folds, notches,
+internal seams, holes, operations, annotations and piece settings). Variable
+expressions stay arithmetic-only so their values remain independent of a piece.
 
 - Point names must be unique within the piece; they are used in connection
   targets and `[name]` references.
@@ -68,6 +72,32 @@ variables, and references to other points: `[name].x` and `[name].y`.
   report a path such as `points[2].x` or `Unknown point 'missing'`.
 - The **Start point** section selects the piece start point and can round the
   start corner with **Corner radius** and **Corner allowance**.
+
+### Cross-piece references and path length
+
+- **Point in another piece:** `'Piece_technical_name'[point].x` or `.y`, for
+  example `'patch_pocket'[2].x`. The technical name is the piece **Name
+  (technical)** field.
+- **Stitch length along an edge:** `(point1, point2, edge)` measures the
+  current piece between two named points along the selected edge path.
+  `'Piece_technical_name'(point1, point2, edge)` measures another piece.
+  The edge is an edge letter such as `A`, `B` or `AA`. For a closed piece the
+  edge selects which of the two paths between the points is measured; for an
+  open piece there is only one path.
+
+```text
+'patch_pocket'[2].x + 2
+(1, 2, A) / 2
+'patch_pocket'(1, 2, A) / 10
+```
+
+Points and piece names are matched by their editor names. Point and length
+references are resolved before the expression is evaluated, so they can be
+combined with variables and arithmetic. A point in a rounded corner resolves
+to the nearest point on the stitch curve. Cross-piece length references detect
+cycles (`Panel -> Strap -> Panel`); a piece cannot use its own length in its
+outline geometry, but self-length is available for non-outline fields such as
+internal seams, notches, annotations and operations.
 
 The Points panel is shown below with expressions referencing `W` and `H`:
 
