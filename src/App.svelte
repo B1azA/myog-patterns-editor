@@ -166,6 +166,7 @@
   }
 
   const activeTab = $derived(app.ui.activeTab);
+  const logoSrc = `${import.meta.env.BASE_URL}logo.svg`;
 </script>
 
 {#if !app.engineReady}
@@ -187,7 +188,10 @@
 
 <div class="app-shell" class:engine-pending={!app.engineReady} {@attach hintScope}>
   <header class="topbar">
-    <div class="brand">myog-patterns <span>editor</span></div>
+    <div class="brand">
+      <img class="brand-logo" src={logoSrc} alt="" width="28" height="28" />
+      myog-patterns <span>editor</span>
+    </div>
     <input
       class="project-name"
       type="text"

@@ -199,3 +199,7 @@ The deploy workflow expects a public repository named
   export** never rewrites formulas.
 - Undo history lives in memory; autosave keeps the latest project snapshot in
   `localStorage`.
+
+## License
+
+Released under the [MIT License](LICENSE).

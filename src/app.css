@@ -245,10 +245,20 @@ label.check {
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-weight: 750;
   font-size: 16px;
   letter-spacing: -0.02em;
   white-space: nowrap;
+}
+
+.brand-logo {
+  display: block;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
 }
 
 .brand span {

@@ -123,6 +123,12 @@ test("piece editor: variables, invalid-state resilience, annotations, holes, ope
   page,
 }) => {
   await openApp(page);
+  const brandLogo = page.locator(".brand-logo");
+  await expect(brandLogo).toBeVisible();
+  await expect
+    .poll(async () => brandLogo.evaluate((element) => (element as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", "./logo.svg");
   await buildRectanglePiece(page);
   await expect(page.locator(".svg-preview-layer svg text.edge-label")).toHaveCount(4);
   // Piece preview stays transparent so the canvas theme/grid shows through.

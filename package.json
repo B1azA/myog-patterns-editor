@@ -2,6 +2,7 @@
   "name": "myog-patterns-editor",
   "private": true,
   "version": "0.0.1",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "prepare:assets": "node scripts/prepare-assets.mjs",
