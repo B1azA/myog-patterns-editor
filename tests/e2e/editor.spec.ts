@@ -331,13 +331,33 @@ test("piece canvas: grid, stable view, pan/zoom, fixed-size points, drag clamp, 
   const sizeAfterFit = await centerOf(visualCircles.nth(0));
   expect(Math.abs(sizeAfterFit.width - sizeBefore.width)).toBeLessThan(0.75);
 
+  // Restore a clean rectangle before creating the hole: the clamped drag above
+  // intentionally left a degenerate outline whose bounding-box centre depends
+  // on stage size and could fall outside the polygon on some runners.
+  const pointXs = points.locator('input[aria-label="Point x expression"]');
+  const pointYs = points.locator('input[aria-label="Point y expression"]');
+  const cleanRectangle = [
+    [0, 0],
+    [8, 0],
+    [8, 6],
+    [0, 6],
+  ] as const;
+  for (const [index, [x, y]] of cleanRectangle.entries()) {
+    await pointXs.nth(index).fill(String(x));
+    await pointYs.nth(index).fill(String(y));
+  }
+  await page.waitForTimeout(650);
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+
   // Removing the closing connection of a holed piece makes it invalid; the old
   // outline/connection must disappear immediately and the schematic must show
   // only the three remaining connections.
   const holes = await openSection(page, "Holes");
   await holes.getByRole("button", { name: "+ Polygon hole" }).click();
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(650);
   await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
   const connections = section(page, "Connections");
   await expect(connections.locator(".card")).toHaveCount(4);
   await connections.locator(".card").last().locator('button[title="Remove connection"]').click();
