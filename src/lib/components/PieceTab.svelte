@@ -71,7 +71,7 @@
   let nudgeTimer: ReturnType<typeof setTimeout> | null = null;
 
   let viewedPieceId: string | null = null;
-  let pendingInitialFit = false;
+  let pendingInitialFit = $state(false);
   let pendingInitialFitRevision = 0;
   let pendingRevealPointId = $state<string | null>(null);
   let pendingRevealRevision = 0;

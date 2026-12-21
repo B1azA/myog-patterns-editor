@@ -179,6 +179,7 @@ export const HINTS: Record<string, string> = {
   rollUseAll: "Include every piece definition in Auto layout again.",
   exportRoll: "Export the roll preview as an SVG of the packed placements.",
   "Project name": "Name of the project saved in the .myogproj file.",
+  wiki: "Open the user wiki with feature guides, a beginner tutorial and live examples in a new tab.",
   "Variable name": "Name used in expressions. Must be a valid identifier and not start with __.",
   "Variable expression": "Expression or number evaluated for this variable. It may reference other variables.",
 };

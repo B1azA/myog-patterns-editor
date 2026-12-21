@@ -1,0 +1,80 @@
+site_name: myog-patterns editor
+site_description: User guide, feature reference and beginner tutorial for the browser-based MYOG pattern editor
+site_url: https://b1aza.github.io/myog-patterns-editor/wiki/
+docs_dir: docs
+use_directory_urls: false
+
+theme:
+  name: material
+  language: en
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
+  font: false
+  palette:
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+
+extra_css:
+  - stylesheets/extra.css
+
+extra:
+  app_url: !ENV [APP_URL, "https://b1aza.github.io/myog-patterns-editor/"]
+
+hooks:
+  - scripts/mkdocs_hooks.py
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Beginner guide:
+      - Guide overview: guide-overview.md
+      - 1. Project and variables: guide-project.md
+      - 2. Points and expressions: guide-points.md
+      - 3. Connections and corners: guide-connections.md
+      - 4. Hem, notches and metadata: guide-hem-details.md
+      - 5. Preview and editing: guide-preview.md
+      - 6. Sheet and printing: guide-sheet.md
+      - 7. Fabric layout and saving: guide-fabric.md
+  - Features:
+      - Piece editor: piece-editor.md
+      - Connections: connections.md
+      - Settings & details: settings-and-details.md
+      - Sheet: sheet.md
+      - Fabric rolls: fabric.md
+      - Projects, shortcuts & hints: projects-and-shortcuts.md
+  - Live examples: live-examples.md

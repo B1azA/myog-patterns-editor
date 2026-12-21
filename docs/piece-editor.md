@@ -1,0 +1,117 @@
+# Piece editor
+
+The **Piece editor** tab is where piece definitions are drafted and edited.
+Every piece is defined by a start point, a chain of points/connections, its
+settings, metadata and optional holes, operations and annotations.
+
+## Layout
+
+- **Left panel** – list of piece definitions (`+ New`, `Duplicate`, `Delete`),
+  global variables and an expression help box.
+- **Canvas toolbar** – `+ Add point`, connection type dropdown, `Add
+  connection`, zoom `−`/`+`, `Fit`, `grid`, `snap` and the grid step field.
+- **Canvas** – grid, interactive point handles, edge hit areas, preview or
+  invalid-state schematic.
+- **Inspector (right panel)** – rows for Settings & metadata, Local variables,
+  Points, Start point, Connections, Holes, Post-build operations, Free
+  annotations and Seam matching.
+
+![The Piece editor overview](assets/overview.jpg){ .doc-shot }
+<p class="doc-caption">Piece editor with a finished piece: start point green, last target amber, stitch red dashed, cut black solid, hem fold dotted blue and metadata inside the preview.</p>
+
+## Canvas controls
+
+| Action | How |
+| --- | --- |
+| Pan | Drag empty canvas or middle mouse button |
+| Zoom | Mouse wheel around cursor, toolbar `−`/`+`, `+`/`-` keys |
+| Fit view | Toolbar **Fit** or `F` |
+| Grid | Checkbox **grid** or `G` |
+| Snap to grid | Checkbox **snap** or `S` |
+| Grid step | Number field next to snap (also arrow-key nudge step) |
+| Select point | Click its handle |
+| Move point | Drag handle; arrow keys move by grid step, `Ctrl/Cmd` + arrows by 1/10; or edit X/Y expressions |
+| Select edge | Click its line in the canvas |
+| Delete | `Delete`/`Backspace` removes the selected unused point or selected connection |
+| Edit edge in dialog | Double-click an edge; `Esc` or backdrop closes |
+| Undo / Redo | `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` |
+
+While dragging a point, a red/blue **ghost** shows the new position immediately
+and commits one undo step on release (or after a short pause for arrow nudges).
+`Esc` cancels an uncommitted gesture.
+
+### Adding points and connections
+
+- **+ Add point** (`P`) is a sticky toggle: click empty canvas to add points at
+  snapped coordinates; `Esc` or clicking the button again stops the mode.
+- **Add connection** (`C`) is also sticky. Click target points on the canvas or
+  use **Use as target** in the Points cards. `Close` connections return to the
+  start point; multi-point types (`polyline`, `spline`, `arc3`) extend one edge
+  and `Enter` finishes the current curve.
+- The **Connection type** dropdown (`T`/`Shift+T` cycles, `1`–`9` and `0` =
+  Close choose directly) shows a hint for each option after a short hover.
+
+## Points and expressions
+
+Each point has a unique name, an X expression and a Y expression. Coordinates
+use the fixed project base unit and **y grows downward**.
+
+Expressions support arithmetic (`+ - * / ** ( )`), functions `min`, `max`,
+`abs`, `sqrt`, `sin`, `cos`, `tan` (degrees) and `pi`, global and local
+variables, and references to other points: `[name].x` and `[name].y`.
+
+- Point names must be unique within the piece; they are used in connection
+  targets and `[name]` references.
+- Removing a point that is used as the start point or a connection target is
+  disabled; change the references first.
+- Invalid expressions or circular point references mark the piece invalid and
+  report a path such as `points[2].x` or `Unknown point 'missing'`.
+- The **Start point** section selects the piece start point and can round the
+  start corner with **Corner radius** and **Corner allowance**.
+
+The Points panel is shown below with expressions referencing `W` and `H`:
+
+![Points panel](assets/guide-points.jpg){ .doc-shot }
+<p class="doc-caption">Point names, X/Y expressions, and the start point where the connection chain begins.</p>
+
+## Preview rendering
+
+The preview is rendered by the Python library using the real geometry:
+
+- **stitch line** – dashed red;
+- **cut line** – solid black, offset by per-edge allowances and joined with the
+  piece join style;
+- **hem fold lines** – dotted blue internal lines with a `fold` label;
+- **fold edges** – blue dash-dot lines with `cut on fold` label;
+- **holes** – cut and stitch outlines;
+- **notches, darts, grainline, edge labels, length table, metadata and
+  annotations**;
+- **point handles** – start green, last connection target amber, active/selected
+  red.
+
+Line widths and text sizes are kept at a constant screen size across zoom and
+piece scale, so small features stay readable. The dark theme recolours the
+preview for contrast.
+
+![Dark theme preview](assets/piece-dark.jpg){ .doc-shot }
+<p class="doc-caption">The Piece preview adapts to dark theme; points, labels and fold lines stay readable.</p>
+
+## Invalid state and warnings
+
+When evaluation fails:
+
+- the inspector badge shows **invalid**;
+- the error box lists messages with paths (for example a missing start point or
+  an invalid expression);
+- the canvas draws a live **schematic** from the current points and connections
+  instead of a stale preview. Deleting geometry updates the schematic
+  immediately.
+
+Soft issues, such as a self-intersecting cut line or dropped notches on an edge
+consumed by corner rounding, appear as warnings while the piece stays valid.
+
+## Hints
+
+Hover labels, inputs, buttons or dropdown options for a moment, or focus them
+with `Tab`, to see a hint explaining what the parameter does and what it
+affects. See [Projects, shortcuts & hints](projects-and-shortcuts.md).

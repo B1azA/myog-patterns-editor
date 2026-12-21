@@ -1,4 +1,5 @@
 import { EngineClient, EngineError, errorText, type EngineInfo, type EngineStatus } from "../engine/client";
+import { findExample } from "../examples";
 import { createDefaultProject, newId, validateProject } from "../project/schema";
 import {
   PROJECT_EXTENSION,
@@ -81,12 +82,67 @@ class AppState {
     if (this.initialized) return;
     this.initialized = true;
     this.restoreAutosave();
+    let exampleNotice: { message: string; kind: Toast["kind"] } | null = null;
+    const exampleSlug = new URLSearchParams(window.location.search).get("example");
+    if (exampleSlug) {
+      const result = await this.applyExample(exampleSlug);
+      if (result.ok && result.title) {
+        exampleNotice = {
+          message: `Loaded example “${result.title}”. Use Save to keep your own copy.`,
+          kind: "success",
+        };
+        try {
+          window.history.replaceState(null, "", `${window.location.pathname}${window.location.hash}`);
+        } catch {
+          // Ignore history failures (for example sandboxed iframes).
+        }
+      } else {
+        exampleNotice = {
+          message: result.errors[0] ?? `Could not load example “${exampleSlug}”.`,
+          kind: "error",
+        };
+      }
+    }
     if (!this.ui.selectedPieceId) this.ui.selectedPieceId = this.project.pieces[0]?.id ?? null;
     if (!this.ui.selectedRollId) this.ui.selectedRollId = this.project.rolls[0]?.id ?? null;
     if (!this.ui.selectedInstanceId) this.ui.selectedInstanceId = this.project.sheet.instances[0]?.id ?? null;
     if (!this.ui.selectedPlacementId) this.ui.selectedPlacementId = this.project.rolls[0]?.placements[0]?.id ?? null;
     const baseUrl = new URL(import.meta.env.BASE_URL, window.location.origin).href;
     await this.startEngine(baseUrl);
+    if (exampleNotice) this.notify(exampleNotice.message, exampleNotice.kind);
+  }
+
+  private async applyExample(slug: string): Promise<LoadResult & { title?: string }> {
+    const example = findExample(slug);
+    if (!example) return { ok: false, errors: [`Unknown example "${slug}".`] };
+    let raw: unknown;
+    try {
+      const base = new URL(import.meta.env.BASE_URL, window.location.origin);
+      const response = await fetch(new URL(example.file, base).href);
+      if (!response.ok) {
+        return {
+          ok: false,
+          errors: [`Example "${slug}" could not be loaded (HTTP ${response.status}).`],
+        };
+      }
+      raw = await response.json();
+    } catch (error) {
+      return { ok: false, errors: [`Could not fetch example "${slug}": ${errorText(error)}`] };
+    }
+    const result = validateProject(raw);
+    if (!result.ok) return result;
+    this.adoptProject(result.project, { resetHistory: true, autosave: true });
+    return { ok: true, errors: [], title: example.title };
+  }
+
+  async loadExample(slug: string): Promise<LoadResult> {
+    const result = await this.applyExample(slug);
+    if (result.ok) {
+      this.notify(`Loaded example “${result.title}”. Use Save to keep your own copy.`, "success");
+    } else {
+      this.notify(result.errors[0] ?? `Could not load example “${slug}”.`, "error");
+    }
+    return result;
   }
 
   private restoreAutosave(): void {

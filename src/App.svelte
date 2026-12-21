@@ -167,6 +167,7 @@
 
   const activeTab = $derived(app.ui.activeTab);
   const logoSrc = `${import.meta.env.BASE_URL}logo.svg`;
+  const wikiHref = `${import.meta.env.BASE_URL}wiki/`;
 </script>
 
 {#if !app.engineReady}
@@ -254,6 +255,7 @@
     <button class="tab" class:active={activeTab === "fabric"} onclick={() => (app.ui.activeTab = "fabric")} title="Fabric rolls (Ctrl/Cmd+Shift+3)">
       Fabric rolls <span class="count">{app.project.rolls.length}</span>
     </button>
+    <a class="btn small wiki-link" href={wikiHref} target="_blank" rel="noopener" data-hint={HINTS.wiki} aria-label="Open the user wiki in a new tab">Wiki ↗</a>
   </nav>
 
   <main class="app-main">

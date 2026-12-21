@@ -1887,6 +1887,46 @@ test("project files: save, new, load, validation errors and autosave restore", a
   await expect(page.locator(".svg-preview-layer svg text.edge-label")).toHaveCount(4);
 });
 
+test("live examples load from the query string and the wiki link is available", async ({ page }) => {
+  await page.goto("/?example=stuff-sack", { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });
+  await expect(page.locator(".project-name")).toHaveValue("Beginner stuff sack");
+  await expect(page.locator("#piece-label")).toHaveValue("Stuff sack body");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".piece-preview svg polyline.hem-fold")).toHaveCount(1);
+  expect(new URL(page.url()).search).toBe("");
+
+  const wikiLink = page.locator(".wiki-link");
+  await expect(wikiLink).toBeVisible();
+  await expect(wikiLink).toContainText("Wiki");
+  await expect(wikiLink).toHaveAttribute("target", "_blank");
+  expect(await wikiLink.getAttribute("href")).toMatch(/\/wiki\/$/);
+  const wikiIndex = await page.request.get("/wiki/");
+  expect(wikiIndex.status()).toBe(200);
+  expect(await wikiIndex.text()).toContain("Beginner guide");
+  const guideOverview = await page.request.get("/wiki/guide-overview.html");
+  expect(guideOverview.status()).toBe(200);
+  const guideHtml = await guideOverview.text();
+  expect(guideHtml.toLowerCase()).toContain("double-fold");
+  expect(guideHtml).toContain("?example=stuff-sack");
+
+  await page.getByRole("button", { name: /^Sheet/ }).click();
+  await expect(page.locator(".svg-preview-layer svg polyline.hem-fold")).toHaveCount(2);
+  await page.getByRole("button", { name: /^Fabric rolls/ }).click();
+  await page.getByRole("button", { name: "Auto layout" }).click();
+  await expect(section(page, "Placements").locator(".card")).toHaveCount(2);
+
+  await page.goto("/?example=feature-playground", { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });
+  await expect(page.locator(".project-name")).toHaveValue("Feature playground");
+  await expect(page.locator("#piece-label")).toHaveValue("Curved tarp panel");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await page.locator("aside.panel").first().locator(".piece-item").filter({ hasText: "Patch pocket" }).click();
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".piece-preview svg .hole-cut")).toHaveCount(1);
+  await expect(page.locator(".piece-preview svg .dart")).not.toHaveCount(0);
+});
+
 test("sheet: manual placement, overlap warning, rotation, exports and tiled print", async ({ page }) => {
   await openApp(page);
   await buildRectanglePiece(page);

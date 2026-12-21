@@ -71,16 +71,28 @@ Requirements:
 - a sibling checkout of `myog-patterns` (by default `../myog-patterns`, or set
   `LIBRARY_DIR=/path/to/myog-patterns` when building assets)
 - Playwright Chromium for end-to-end tests (`npx playwright install chromium`)
+- `uvx` (comes with `uv`) for building the MkDocs Material documentation site
 
 ```bash
 npm install
-npm run dev          # stages the wheel + Pyodide assets, then starts Vite on :5173
-npm run build        # static production build in dist/
+npm run dev          # stages assets + docs, then starts Vite on :5173 (wiki at /wiki/)
+npm run build        # static production build in dist/ including /wiki/
 npm run preview      # serve dist/ on :4173
 npm run check        # svelte-check + TypeScript
 npm test             # Vitest unit tests
 npm run test:e2e     # builds and runs Playwright end-to-end tests
+npm run docs:dev     # live MkDocs preview on :8000 (links point at Vite on :5173)
+npm run docs:build   # build the wiki into public/wiki/ (used by dev/build)
+npm run docs:capture # regenerate documentation screenshots from the built app
 ```
+
+The user wiki lives in `docs/` and is built with MkDocs Material
+(`mkdocs.yml`, `scripts/mkdocs_hooks.py`, pinned in `scripts/build-docs.mjs`).
+It is served as part of the same GitHub Pages deployment under `/wiki/` and
+linked from the tab bar via the small **Wiki ↗** button. `docs/assets/` holds
+screenshots captured from the real app and the bundled live examples are in
+`public/examples/`. Open them in the editor with `?example=stuff-sack` or
+`?example=feature-playground`.
 
 `npm run prepare:assets` runs automatically before `dev` and `build`. It builds
 `myog-patterns` as a wheel with `uv build --wheel`, copies it to
@@ -119,8 +131,15 @@ src/
       PieceTab.svelte         canvas, variables, points, connections, inspector
       SheetTab.svelte         manual sheet layout, exports, tiled print modal
       FabricTab.svelte        multiple rolls, auto layout, manual placements
-      VariableTable.svelte    reusable variable editor
+      HintSelect.svelte       accessible dropdown with per-option hints
+    examples.ts               manifest of bundled live examples
+    hints.ts                  tooltip texts and delegated hint action
 scripts/prepare-assets.mjs    wheel + Pyodide asset staging
+scripts/build-docs.mjs        MkDocs build into public/wiki
+scripts/mkdocs_hooks.py       MkDocs APP_URL token expansion
+scripts/capture-docs.mjs      Playwright screenshot capture for docs/assets
+docs/                         MkDocs wiki (guide, feature reference, live examples)
+public/examples/              bundled .myogproj projects opened with ?example=slug
 tests/unit/                   Vitest tests for schema, units, mutations
 tests/e2e/                    Playwright smoke/end-to-end tests
 ```

@@ -3,6 +3,8 @@ dist/
 .cache/
 public/pyodide/
 public/wheels/
+public/wiki/
+__pycache__/
 test-results/
 playwright-report/
 coverage/

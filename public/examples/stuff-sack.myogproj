@@ -1,0 +1,253 @@
+{
+  "format": "myog-patterns-editor",
+  "version": 1,
+  "name": "Beginner stuff sack",
+  "unit": "cm",
+  "displayUnit": "cm",
+  "variables": [
+    {
+      "id": "var_w",
+      "name": "W",
+      "expression": "30"
+    },
+    {
+      "id": "var_h",
+      "name": "H",
+      "expression": "40"
+    },
+    {
+      "id": "var_seam",
+      "name": "seam",
+      "expression": "1"
+    },
+    {
+      "id": "var_hem",
+      "name": "hem",
+      "expression": "1"
+    }
+  ],
+  "pieces": [
+    {
+      "id": "piece_body",
+      "name": "body",
+      "label": "Stuff sack body",
+      "localVariables": [],
+      "points": [
+        {
+          "id": "pt_1",
+          "name": "1",
+          "x": "0",
+          "y": "0"
+        },
+        {
+          "id": "pt_2",
+          "name": "2",
+          "x": "W",
+          "y": "0"
+        },
+        {
+          "id": "pt_3",
+          "name": "3",
+          "x": "W",
+          "y": "H"
+        },
+        {
+          "id": "pt_4",
+          "name": "4",
+          "x": "0",
+          "y": "H"
+        }
+      ],
+      "start": {
+        "pointId": "pt_1",
+        "cornerRadius": "",
+        "cornerAllowance": ""
+      },
+      "connections": [
+        {
+          "id": "conn_top",
+          "type": "line",
+          "toPointId": "pt_2",
+          "toPointIds": [],
+          "allowance": "2 * hem",
+          "cornerRadius": "",
+          "cornerAllowance": "",
+          "sag": "",
+          "split": "",
+          "bendRadius": "",
+          "tension": "",
+          "arcRadius": "",
+          "arcSide": "left",
+          "arcLarge": false,
+          "notches": [],
+          "fold": false,
+          "folds": [
+            "hem",
+            "hem"
+          ],
+          "label": "top hem"
+        },
+        {
+          "id": "conn_right",
+          "type": "line",
+          "toPointId": "pt_3",
+          "toPointIds": [],
+          "allowance": "seam",
+          "cornerRadius": "2",
+          "cornerAllowance": "seam",
+          "sag": "",
+          "split": "",
+          "bendRadius": "",
+          "tension": "",
+          "arcRadius": "",
+          "arcSide": "left",
+          "arcLarge": false,
+          "notches": [
+            {
+              "id": "notch_r",
+              "mode": "at",
+              "value": "0.5",
+              "label": "side"
+            }
+          ],
+          "fold": false,
+          "folds": [],
+          "label": "right side"
+        },
+        {
+          "id": "conn_bottom",
+          "type": "line",
+          "toPointId": "pt_4",
+          "toPointIds": [],
+          "allowance": "seam",
+          "cornerRadius": "2",
+          "cornerAllowance": "seam",
+          "sag": "",
+          "split": "",
+          "bendRadius": "",
+          "tension": "",
+          "arcRadius": "",
+          "arcSide": "left",
+          "arcLarge": false,
+          "notches": [],
+          "fold": false,
+          "folds": [],
+          "label": "bottom"
+        },
+        {
+          "id": "conn_left",
+          "type": "close",
+          "toPointId": null,
+          "toPointIds": [],
+          "allowance": "seam",
+          "cornerRadius": "",
+          "cornerAllowance": "",
+          "sag": "",
+          "split": "",
+          "bendRadius": "",
+          "tension": "",
+          "arcRadius": "",
+          "arcSide": "left",
+          "arcLarge": false,
+          "notches": [
+            {
+              "id": "notch_l",
+              "mode": "at",
+              "value": "0.5",
+              "label": "side"
+            }
+          ],
+          "fold": false,
+          "folds": [],
+          "label": "left side"
+        }
+      ],
+      "holes": [],
+      "operations": [],
+      "annotations": [
+        {
+          "id": "ann_hem",
+          "text": "Double-fold top hem",
+          "x": "2.5",
+          "y": "6",
+          "size": "1",
+          "rotation": "0",
+          "anchor": "start",
+          "color": "#1f6f5c"
+        }
+      ],
+      "settings": {
+        "joinStyle": "miter",
+        "miterLimit": "4",
+        "tolerance": "0.02",
+        "offsetSide": "left"
+      },
+      "metadata": {
+        "qty": "Cut 2x",
+        "quantity": 2,
+        "onFold": false,
+        "material": "Silnylon",
+        "note": "Double-fold top hem",
+        "grainline": "vertical"
+      }
+    }
+  ],
+  "sheet": {
+    "title": "Stuff sack sheet",
+    "settings": {
+      "margin": 1.5,
+      "gap": 2,
+      "showPoints": false,
+      "showNotches": true,
+      "notchColor": "#1565c0",
+      "notchOverhang": 0.2,
+      "showEdgeLabels": true,
+      "edgeLabelColor": "#0d47a1",
+      "showLengthTable": true,
+      "showDarts": true,
+      "showFoldLines": true,
+      "dartColor": "#6a1b9a",
+      "calibrationSquare": true,
+      "stitchColor": "#d32f2f",
+      "cutColor": "#000000",
+      "foldColor": "#1565c0"
+    },
+    "print": {
+      "page": "A4",
+      "orientation": "portrait",
+      "overlap": 0.5,
+      "printableMargin": 1.0
+    },
+    "instances": [
+      {
+        "id": "inst_1",
+        "pieceId": "piece_body",
+        "x": 0,
+        "y": 0,
+        "rotation": 0,
+        "mirror": false
+      },
+      {
+        "id": "inst_2",
+        "pieceId": "piece_body",
+        "x": 34,
+        "y": 0,
+        "rotation": 0,
+        "mirror": false
+      }
+    ]
+  },
+  "rolls": [
+    {
+      "id": "roll_main",
+      "name": "Silnylon roll",
+      "width": 150,
+      "spacing": 1,
+      "allowRotation": true,
+      "lockGrainline": true,
+      "includePieceIds": null,
+      "placements": []
+    }
+  ],
+  "seams": []
+}

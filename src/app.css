@@ -394,6 +394,25 @@ label.check {
   opacity: 0.35;
 }
 
+
+.tabs .wiki-link {
+  margin-left: auto;
+  align-self: center;
+  margin-right: 2px;
+  font-size: 12px;
+  padding: 2px 9px;
+  text-decoration: none;
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+.tabs .wiki-link:hover {
+  color: var(--accent-text);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
 .engine-pill {
   font-size: 11.5px;
   border-radius: 999px;
