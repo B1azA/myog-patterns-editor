@@ -96,28 +96,29 @@
     }
     if (hasOpenModal()) return;
 
-    if (mod && !event.altKey && lower === "s") {
+    if (mod && !event.altKey && !event.shiftKey && lower === "s") {
       event.preventDefault();
       event.stopPropagation();
       app.saveProjectFile();
       return;
     }
-    if (mod && !event.altKey && lower === "o") {
+    if (mod && !event.altKey && !event.shiftKey && lower === "o") {
       event.preventDefault();
       event.stopPropagation();
       openFilePicker();
       return;
     }
-    if (mod && event.altKey && lower === "n") {
+    if (mod && event.altKey && !event.shiftKey && lower === "n") {
       event.preventDefault();
       event.stopPropagation();
       modal = { kind: "new" };
       return;
     }
-    if (event.altKey && !mod && !event.shiftKey && ["1", "2", "3"].includes(key)) {
+    const tabShortcut = /^(?:Digit|Numpad)([123])$/.exec(event.code);
+    if (mod && event.shiftKey && !event.altKey && tabShortcut) {
       event.preventDefault();
       event.stopPropagation();
-      app.ui.activeTab = key === "1" ? "piece" : key === "2" ? "sheet" : "fabric";
+      app.ui.activeTab = tabShortcut[1] === "1" ? "piece" : tabShortcut[1] === "2" ? "sheet" : "fabric";
       return;
     }
     if ((helpKey && !editing) || key === "F1") {
@@ -212,13 +213,13 @@
   </header>
 
   <nav class="tabs" aria-label="Editor sections">
-    <button class="tab" class:active={activeTab === "piece"} onclick={() => (app.ui.activeTab = "piece")} title="Piece editor (Alt+1)">
+    <button class="tab" class:active={activeTab === "piece"} onclick={() => (app.ui.activeTab = "piece")} title="Piece editor (Ctrl/Cmd+Shift+1)">
       Piece editor <span class="count">{app.project.pieces.length}</span>
     </button>
-    <button class="tab" class:active={activeTab === "sheet"} onclick={() => (app.ui.activeTab = "sheet")} title="Sheet (Alt+2)">
+    <button class="tab" class:active={activeTab === "sheet"} onclick={() => (app.ui.activeTab = "sheet")} title="Sheet (Ctrl/Cmd+Shift+2)">
       Sheet <span class="count">{app.project.sheet.instances.length}</span>
     </button>
-    <button class="tab" class:active={activeTab === "fabric"} onclick={() => (app.ui.activeTab = "fabric")} title="Fabric rolls (Alt+3)">
+    <button class="tab" class:active={activeTab === "fabric"} onclick={() => (app.ui.activeTab = "fabric")} title="Fabric rolls (Ctrl/Cmd+Shift+3)">
       Fabric rolls <span class="count">{app.project.rolls.length}</span>
     </button>
   </nav>

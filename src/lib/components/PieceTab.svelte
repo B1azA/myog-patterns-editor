@@ -632,6 +632,9 @@
     editPiece((draft) => {
       const created = mut.createPoint(draft, cleanNumber(baseX), cleanNumber(baseY));
       draft.points.push(created);
+      if (!draft.start.pointId || !draft.points.some((point) => point.id === draft.start.pointId)) {
+        draft.start.pointId = created.id;
+      }
       createdId = created.id;
     });
     return createdId;
@@ -724,6 +727,9 @@
       editPiece((draft) => {
         const created = mut.createPoint(draft, cleanNumber(coords.x), cleanNumber(coords.y));
         draft.points.push(created);
+        if (!draft.start.pointId || !draft.points.some((point) => point.id === draft.start.pointId)) {
+          draft.start.pointId = created.id;
+        }
         createdId = created.id;
         draft.connections.push(mut.createConnection(type, created.id));
       });
@@ -1039,8 +1045,12 @@
       cycleConnectionType(-1);
       return;
     }
-    if (plain && !event.shiftKey && /^[1-9]$/.test(key)) {
-      const index = Number(key) - 1;
+    // Use the physical key code so digits work on layouts where a digit
+    // requires Shift (e.g. Czech) as well as on English keyboards and numpads.
+    const digitMatch = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+    const digitValue = digitMatch ? Number(digitMatch[1]) : /^[1-9]$/.test(key) ? Number(key) : null;
+    if (plain && digitValue !== null) {
+      const index = digitValue - 1;
       if (index < CONNECTION_TYPES.length) {
         event.preventDefault();
         selectConnectionType(index);

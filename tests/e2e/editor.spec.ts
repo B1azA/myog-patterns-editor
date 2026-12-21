@@ -916,6 +916,9 @@ test("piece point numbering, connection titles and double-click connection edito
     .locator('input[aria-label="Point name"]')
     .evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
   expect(names).toEqual(["1", "2", "3", "4"]);
+  // The first inserted point is preselected as the start point.
+  const startSelect = page.locator("#start-point");
+  expect(await startSelect.evaluate((element) => (element as HTMLSelectElement).selectedOptions[0]?.textContent)).toBe("1");
 
   const connections = section(page, "Connections");
   await page.locator("#start-point").selectOption({ label: "1" });
@@ -1009,6 +1012,19 @@ test("keyboard shortcuts, shortcut help modal and input guards", async ({ page }
   await expect(typeSelect).toHaveValue("tangent_arc");
   await page.keyboard.press("1");
   await expect(typeSelect).toHaveValue("line");
+  // Czech layouts produce the digit with Shift held; the physical Digit code must still work.
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "3", code: "Digit3", shiftKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(typeSelect).toHaveValue("catenary");
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "1", code: "Digit1", shiftKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(typeSelect).toHaveValue("line");
   await page.keyboard.press("c");
   const addConnection = page.getByRole("button", { name: "Add connection", exact: true });
   await expect(addConnection).toHaveAttribute("aria-pressed", "true");
@@ -1042,11 +1058,11 @@ test("keyboard shortcuts, shortcut help modal and input guards", async ({ page }
   await expect(annotations.locator(".card")).toHaveCount(1);
 
   // Tab switching, New modal, Save download and Open file chooser.
-  await page.keyboard.press("Alt+2");
+  await page.keyboard.press("Control+Shift+2");
   await expect(page.locator("button.tab.active")).toContainText("Sheet");
-  await page.keyboard.press("Alt+3");
+  await page.keyboard.press("Control+Shift+3");
   await expect(page.locator("button.tab.active")).toContainText("Fabric rolls");
-  await page.keyboard.press("Alt+1");
+  await page.keyboard.press("Control+Shift+1");
   await expect(page.locator("button.tab.active")).toContainText("Piece editor");
 
   await page.keyboard.press("Control+Alt+n");
@@ -1070,7 +1086,7 @@ test("sheet shortcuts and Sheet instances panel fits long labels without horizon
   await openApp(page);
   await buildRectanglePiece(page);
   await page.locator("#piece-label").fill("Toto je popisek který se ukáže na plátně a je opravdu velmi velmi dlouhý");
-  await page.keyboard.press("Alt+2");
+  await page.keyboard.press("Control+Shift+2");
   await expect(page.locator("button.tab.active")).toContainText("Sheet");
   await page.waitForTimeout(200);
 
@@ -1132,8 +1148,8 @@ test("sheet shortcuts and Sheet instances panel fits long labels without horizon
     expect(box!.x).toBeGreaterThanOrEqual(panelBox.x);
   }
 
-  // Fabric shortcut smoke test: Alt+3 and A run auto layout.
-  await page.keyboard.press("Alt+3");
+  // Fabric shortcut smoke test: Ctrl+Shift+3 and A run auto layout.
+  await page.keyboard.press("Control+Shift+3");
   await expect(page.locator("button.tab.active")).toContainText("Fabric rolls");
   await page.waitForTimeout(200);
   await page.keyboard.press("a");
