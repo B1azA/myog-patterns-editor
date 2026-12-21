@@ -998,6 +998,7 @@ test("keyboard shortcuts, shortcut help modal and input guards", async ({ page }
   await expect(shortcuts).toContainText("Toggle Add connection mode");
   await expect(shortcuts).toContainText("Next connection type");
   await expect(shortcuts).toContainText("Double-click");
+  await expect(shortcuts).toContainText("Delete selected point");
   await page.keyboard.press("Escape");
   await expect(shortcuts).toHaveCount(0);
 
@@ -1069,9 +1070,16 @@ test("keyboard shortcuts, shortcut help modal and input guards", async ({ page }
   await page.keyboard.press("[");
   await expect(handles.nth(0)).toHaveClass(/selected/);
 
-  // Shift+P adds a point at the origin; Shift+A adds an annotation.
+  // Shift+P adds a point at the origin; Delete removes an unused selected point.
   await page.keyboard.press("Shift+p");
   await expect(handles).toHaveCount(5);
+  await page.keyboard.press("Delete");
+  await expect(handles).toHaveCount(4);
+  // Start point is referenced, so Delete keeps it and reports why.
+  await handles.nth(0).click();
+  await page.keyboard.press("Delete");
+  await expect(handles).toHaveCount(4);
+  await expect(page.locator(".toast.error")).toContainText("used as the start or a connection target");
   const annotations = await openSection(page, "Free annotations");
   await page.keyboard.press("Shift+a");
   await expect(annotations.locator(".card")).toHaveCount(1);

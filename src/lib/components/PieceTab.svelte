@@ -1112,6 +1112,11 @@
       app.notify("Connection finished. Click another point to start a new one.", "info");
       return;
     }
+    if (plain && (key === "Delete" || key === "Backspace") && selectedPointId) {
+      event.preventDefault();
+      removePoint(selectedPointId);
+      return;
+    }
 
     const directions: Record<string, [number, number]> = {
       ArrowLeft: [-1, 0],

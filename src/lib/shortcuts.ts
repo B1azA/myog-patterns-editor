@@ -51,6 +51,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["Shift", "D"], label: "Duplicate selected piece" },
       { keys: ["Shift", "A"], label: "Add free annotation" },
       { keys: ["Double-click"], label: "Edit a connection's parameters" },
+      { keys: ["Delete", "Backspace"], label: "Delete selected point (when not used by start/connections)" },
     ],
   },
   {
