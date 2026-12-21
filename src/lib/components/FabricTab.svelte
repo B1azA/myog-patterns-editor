@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from "../state/app.svelte";
   import { errorText } from "../engine/client";
+  import { hasOpenModal, isEditableTarget } from "../shortcuts";
   import * as mut from "../project/mutations";
   import { buildScreenGrid, clampValue } from "../canvas/grid";
   import { formatArea, formatLength, formatPercent, roundClean, unitFactor } from "../units";
@@ -466,6 +467,30 @@
 
   function setPlacementRotation(id: string, rotation: number): void {
     patchPlacement(id, { rotation }, "rotation-preset");
+  }
+
+  function rotateSelectedPlacement(delta: number): void {
+    const placement = selectedPlacement;
+    if (!placement) return;
+    const next = (((placement.rotation + delta) % 360) + 360) % 360;
+    setPlacementRotation(placement.id, roundClean(next, 6));
+  }
+
+  function cycleSelectedPlacement(delta: number): void {
+    const list = roll?.placements ?? [];
+    if (list.length === 0) return;
+    const current = list.findIndex((item) => item.id === app.ui.selectedPlacementId);
+    const next =
+      current < 0
+        ? delta > 0
+          ? 0
+          : list.length - 1
+        : (current + delta + list.length) % list.length;
+    app.selectPlacement(list[next].id);
+  }
+
+  function fitRollView(): void {
+    if (currentEval) fitRoll(currentEval.widthMm, Math.max(currentEval.lengthMm, 1));
   }
 
   function removePlacement(id: string | undefined = app.ui.selectedPlacementId ?? undefined): void {
@@ -969,6 +994,8 @@
   }
 
   function handleWindowKeyDown(event: KeyboardEvent): void {
+    if (event.defaultPrevented) return;
+    if (hasOpenModal()) return;
     if (event.key === "Escape") {
       let handled = false;
       if (nudgeTimer) {
@@ -988,25 +1015,72 @@
       if (handled) event.preventDefault();
       return;
     }
-    if (!selectedPlacement || event.defaultPrevented) return;
-    const target = event.target as HTMLElement | null;
-    if (
-      target &&
-      (target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.tagName === "SELECT" ||
-        target.isContentEditable)
-    ) {
+    if (isEditableTarget(event.target)) return;
+    const key = event.key;
+    const lower = key.toLowerCase();
+    const mod = event.ctrlKey || event.metaKey;
+    const plain = !mod && !event.altKey;
+
+    if (key === "+" || key === "=") {
+      event.preventDefault();
+      zoomBy(1.25);
       return;
     }
+    if (key === "-") {
+      event.preventDefault();
+      zoomBy(1 / 1.25);
+      return;
+    }
+    if (plain && !event.shiftKey && lower === "f") {
+      event.preventDefault();
+      fitRollView();
+      return;
+    }
+    if (plain && !event.shiftKey && lower === "g") {
+      event.preventDefault();
+      showGrid = !showGrid;
+      return;
+    }
+    if (plain && !event.shiftKey && lower === "s") {
+      event.preventDefault();
+      snapToGrid = !snapToGrid;
+      return;
+    }
+    if (plain && !event.shiftKey && key === "[") {
+      event.preventDefault();
+      cycleSelectedPlacement(-1);
+      return;
+    }
+    if (plain && !event.shiftKey && key === "]") {
+      event.preventDefault();
+      cycleSelectedPlacement(1);
+      return;
+    }
+    if (plain && !event.shiftKey && lower === "a") {
+      event.preventDefault();
+      void autoLayout();
+      return;
+    }
+    if (plain && event.shiftKey && lower === "n") {
+      event.preventDefault();
+      addRoll();
+      return;
+    }
+    if (plain && lower === "r") {
+      event.preventDefault();
+      rotateSelectedPlacement(event.shiftKey ? -90 : 90);
+      return;
+    }
+
     const directions: Record<string, [number, number]> = {
       ArrowLeft: [-1, 0],
       ArrowRight: [1, 0],
       ArrowUp: [0, -1],
       ArrowDown: [0, 1],
     };
-    const direction = directions[event.key];
+    const direction = directions[key];
     if (!direction) return;
+    if (!selectedPlacement) return;
     event.preventDefault();
     const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
     const step = baseStep * (event.ctrlKey || event.metaKey ? 0.1 : 1);
@@ -1033,7 +1107,7 @@
   <aside class="panel">
     <div class="panel-head">
       <h2>Fabric rolls</h2>
-      <button class="btn small" onclick={addRoll}>+ Roll</button>
+      <button class="btn small" onclick={addRoll} title="Add a new roll (Shift+N)">+ Roll</button>
     </div>
     <div class="panel-scroll">
       {#if app.project.rolls.length === 0}
@@ -1101,7 +1175,7 @@
         </details>
 
         <div class="row wrap mt">
-          <button class="btn primary" onclick={autoLayout} disabled={autoBusy} title="Pack selected pieces on this roll; replaces current placements (undo restores them)">
+          <button class="btn primary" onclick={autoLayout} disabled={autoBusy} title="Pack selected pieces on this roll (A); replaces current placements (undo restores them)">
             {#if autoBusy}Laying out…{:else}Auto layout{/if}
           </button>
           {#if roll.placements.length > 0}
@@ -1134,14 +1208,14 @@
       <span class="small muted">Drag pieces to move them. X is clamped to the roll and visible canvas; edit rotation and Y numerically on the right.</span>
       <span class="spacer"></span>
       <div class="row" role="group" aria-label="Canvas zoom">
-        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out" aria-label="Zoom out">−</button>
-        <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in" aria-label="Zoom in">+</button>
-        <button class="btn small" onclick={() => currentEval && fitRoll(currentEval.widthMm, Math.max(currentEval.lengthMm, 1))} title="Fit the roll into the canvas" aria-label="Fit roll">Fit</button>
+        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out (-)" aria-label="Zoom out">−</button>
+        <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in (+)" aria-label="Zoom in">+</button>
+        <button class="btn small" onclick={fitRollView} title="Fit the roll into the canvas (F)" aria-label="Fit roll">Fit</button>
       </div>
-      <label class="check small" title="Show the grid (independent of snapping)">
+      <label class="check small" title="Show the grid (G; independent of snapping)">
         <input type="checkbox" bind:checked={showGrid} /> grid
       </label>
-      <label class="check small" title="Snap coordinates to the grid">
+      <label class="check small" title="Snap coordinates to the grid (S)">
         <input type="checkbox" bind:checked={snapToGrid} /> snap
       </label>
       <input class="mono" type="number" min="0.0001" step="0.5" style="width:68px" bind:value={gridStep} aria-label="Grid step" title={`Grid step in ${baseUnit}`} />

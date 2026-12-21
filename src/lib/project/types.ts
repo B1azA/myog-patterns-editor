@@ -273,6 +273,8 @@ export interface EdgeEval {
   allowanceMm: number;
   label: string | null;
   fold: boolean;
+  /** Sampled stitch polyline of this edge in piece millimetres. */
+  pointsMm: [number, number][];
 }
 
 export interface EvalError {

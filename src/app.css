@@ -352,9 +352,11 @@ label.check {
 }
 
 .panel-scroll {
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 10px;
   min-height: 0;
+  min-width: 0;
   flex: 1;
 }
 
@@ -681,6 +683,7 @@ label.check {
   background: #fff;
   padding: 8px;
   margin-bottom: 8px;
+  min-width: 0;
 }
 
 .card.selected {
@@ -694,6 +697,19 @@ label.check {
   justify-content: space-between;
   gap: 6px;
   margin-bottom: 6px;
+  min-width: 0;
+}
+
+.card-head > .piece-item {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.card-head > .btn {
+  flex: 0 0 auto;
 }
 
 .card-title {
@@ -795,6 +811,7 @@ details.section > .section-body {
   align-items: center;
   gap: 6px;
   width: 100%;
+  min-width: 0;
   text-align: left;
   border: 1px solid transparent;
   border-radius: 7px;
@@ -1105,4 +1122,82 @@ details.section > .section-body {
 
 .ghost-point {
   pointer-events: none;
+}
+
+.connection-hit {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.connection-hit:hover {
+  stroke: rgba(37, 99, 235, 0.16);
+}
+
+.connection-modal {
+  max-width: 640px;
+}
+
+.modal-body .connection-editor {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.shortcuts-modal {
+  max-width: 780px;
+}
+
+.shortcut-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 14px;
+}
+
+.shortcut-group {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  padding: 9px 10px;
+}
+
+.shortcut-group h3 {
+  margin-bottom: 6px;
+  color: var(--accent-dark);
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+}
+
+.shortcut-row:last-child {
+  border-bottom: 0;
+}
+
+.shortcut-keys {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 22px;
+  padding: 1px 5px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--panel-2);
+  color: var(--ink);
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  text-align: center;
+  white-space: nowrap;
 }

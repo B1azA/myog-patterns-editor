@@ -19,19 +19,21 @@ import {
 } from "../../src/lib/project/mutations";
 
 describe("project mutations", () => {
-  it("generates point names A..Z, AA.. and fills gaps", () => {
+  it("generates numeric point names 1, 2, 3... and fills gaps", () => {
     expect(lettersFor(0)).toBe("A");
     expect(lettersFor(25)).toBe("Z");
     expect(lettersFor(26)).toBe("AA");
     expect(lettersFor(27)).toBe("AB");
-    expect(nextPointName([])).toBe("A");
-    expect(nextPointName([{ id: "1", name: "A", x: "0", y: "0" }])).toBe("B");
+    expect(nextPointName([])).toBe("1");
+    expect(nextPointName([{ id: "1", name: "1", x: "0", y: "0" }])).toBe("2");
     expect(
       nextPointName([
-        { id: "1", name: "A", x: "0", y: "0" },
-        { id: "2", name: "C", x: "0", y: "0" },
+        { id: "1", name: "1", x: "0", y: "0" },
+        { id: "2", name: "3", x: "0", y: "0" },
       ]),
-    ).toBe("B");
+    ).toBe("2");
+    // Existing letter-named points do not block numeric defaults.
+    expect(nextPointName([{ id: "1", name: "A", x: "0", y: "0" }])).toBe("1");
   });
 
   it("generates unique piece and copy names", () => {

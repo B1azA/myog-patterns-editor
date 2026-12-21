@@ -30,9 +30,9 @@ export function lettersFor(index: number): string {
 
 export function nextPointName(points: PointDef[]): string {
   const used = new Set(points.map((point) => point.name));
-  let index = 0;
-  while (used.has(lettersFor(index))) index += 1;
-  return lettersFor(index);
+  let index = 1;
+  while (used.has(String(index))) index += 1;
+  return String(index);
 }
 
 export function uniquePieceName(project: Project, base?: string): string {

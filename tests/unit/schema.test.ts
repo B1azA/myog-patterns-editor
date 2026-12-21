@@ -182,9 +182,9 @@ describe("project schema and validation", () => {
     const piece = createPiece("cm");
     piece.points.push(createPoint(piece, "0", "0"));
     piece.points.push(createPoint(piece, "1", "0"));
-    expect(piece.points.map((point) => point.name)).toEqual(["A", "B"]);
-    piece.points.push({ id: "z", name: "A", x: "2", y: "0" });
-    expect(createPoint(piece, "3", "0").name).toBe("C");
+    expect(piece.points.map((point) => point.name)).toEqual(["1", "2"]);
+    piece.points.push({ id: "z", name: "1", x: "2", y: "0" });
+    expect(createPoint(piece, "3", "0").name).toBe("3");
   });
 
   it("defaults sheet and roll numbers to the chosen project unit", () => {

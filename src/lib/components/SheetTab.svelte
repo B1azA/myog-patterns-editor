@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from "../state/app.svelte";
   import { errorText } from "../engine/client";
+  import { hasOpenModal, isEditableTarget } from "../shortcuts";
   import * as mut from "../project/mutations";
   import { buildScreenGrid, clampValue } from "../canvas/grid";
   import { formatArea, formatLength, formatPercent, roundClean, unitFactor } from "../units";
@@ -318,7 +319,7 @@
 
   function duplicateInstance(): void {
     if (!selectedInstance) return;
-    const copy = structuredClone(selectedInstance);
+    const copy = structuredClone($state.snapshot(selectedInstance));
     copy.id = mut.createSheetInstance(copy.pieceId, 0, 0).id;
     copy.x = roundClean(copy.x + gridStep * 2, 4);
     copy.y = roundClean(copy.y + gridStep * 2, 4);
@@ -359,6 +360,30 @@
 
   function setRotationPreset(instanceId: string, rotation: number): void {
     patchInstance(instanceId, { rotation }, "rotation-preset");
+  }
+
+  function rotateSelected(delta: number): void {
+    if (!selectedInstance) return;
+    const next = (((selectedInstance.rotation + delta) % 360) + 360) % 360;
+    setRotationPreset(selectedInstance.id, roundClean(next, 6));
+  }
+
+  function cycleSelectedInstance(delta: number): void {
+    if (instances.length === 0) return;
+    const current = instances.findIndex((item) => item.id === app.ui.selectedInstanceId);
+    const next =
+      current < 0
+        ? delta > 0
+          ? 0
+          : instances.length - 1
+        : (current + delta + instances.length) % instances.length;
+    app.selectInstance(instances[next].id);
+  }
+
+  function fitSheetView(): void {
+    if (evalData && !evalData.empty) {
+      fitSheet(evalData.widthMm, evalData.heightMm, evalData.contentOriginMm[0], evalData.contentOriginMm[1]);
+    }
   }
 
   function patchSheetTitle(value: string): void {
@@ -873,6 +898,8 @@
   }
 
   function handleWindowKeyDown(event: KeyboardEvent): void {
+    if (event.defaultPrevented) return;
+    if (hasOpenModal()) return;
     if (event.key === "Escape") {
       let handled = false;
       if (nudgeTimer) {
@@ -893,25 +920,72 @@
       if (handled) event.preventDefault();
       return;
     }
-    if (!selectedInstance || event.defaultPrevented) return;
-    const target = event.target as HTMLElement | null;
-    if (
-      target &&
-      (target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.tagName === "SELECT" ||
-        target.isContentEditable)
-    ) {
+    if (isEditableTarget(event.target)) return;
+    const key = event.key;
+    const lower = key.toLowerCase();
+    const mod = event.ctrlKey || event.metaKey;
+    const plain = !mod && !event.altKey;
+
+    if (key === "+" || key === "=") {
+      event.preventDefault();
+      zoomBy(1.25);
       return;
     }
+    if (key === "-") {
+      event.preventDefault();
+      zoomBy(1 / 1.25);
+      return;
+    }
+    if (plain && !event.shiftKey && lower === "f") {
+      event.preventDefault();
+      fitSheetView();
+      return;
+    }
+    if (plain && !event.shiftKey && lower === "g") {
+      event.preventDefault();
+      showGrid = !showGrid;
+      return;
+    }
+    if (plain && !event.shiftKey && lower === "s") {
+      event.preventDefault();
+      snapToGrid = !snapToGrid;
+      return;
+    }
+    if (plain && !event.shiftKey && key === "[") {
+      event.preventDefault();
+      cycleSelectedInstance(-1);
+      return;
+    }
+    if (plain && !event.shiftKey && key === "]") {
+      event.preventDefault();
+      cycleSelectedInstance(1);
+      return;
+    }
+    if (plain && !event.shiftKey && lower === "a") {
+      event.preventDefault();
+      addInstance();
+      return;
+    }
+    if (plain && event.shiftKey && lower === "d") {
+      event.preventDefault();
+      duplicateInstance();
+      return;
+    }
+    if (plain && lower === "r") {
+      event.preventDefault();
+      rotateSelected(event.shiftKey ? -90 : 90);
+      return;
+    }
+
     const directions: Record<string, [number, number]> = {
       ArrowLeft: [-1, 0],
       ArrowRight: [1, 0],
       ArrowUp: [0, -1],
       ArrowDown: [0, 1],
     };
-    const direction = directions[event.key];
+    const direction = directions[key];
     if (!direction) return;
+    if (!selectedInstance) return;
     event.preventDefault();
     const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
     const step = baseStep * (event.ctrlKey || event.metaKey ? 0.1 : 1);
@@ -999,8 +1073,8 @@
     <div class="panel-head">
       <h2>Sheet instances</h2>
       <div class="row">
-        <button class="btn small" onclick={addInstance} title="Add an instance of the first piece definition">+ First piece</button>
-        <button class="btn small" onclick={duplicateInstance} disabled={!selectedInstance} title="Duplicate the selected instance">Duplicate</button>
+        <button class="btn small" onclick={addInstance} title="Add an instance of the first piece definition (A)">+ First piece</button>
+        <button class="btn small" onclick={duplicateInstance} disabled={!selectedInstance} title="Duplicate the selected instance (Shift+D)">Duplicate</button>
       </div>
     </div>
     <div class="panel-scroll">
@@ -1093,22 +1167,19 @@
       <span class="small muted">Drag a piece to move it. Use the round handle above the selection to rotate (15° snap; Shift = free).</span>
       <span class="spacer"></span>
       <div class="row" role="group" aria-label="Canvas zoom">
-        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out" aria-label="Zoom out">−</button>
-        <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in" aria-label="Zoom in">+</button>
+        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out (-)" aria-label="Zoom out">−</button>
+        <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in (+)" aria-label="Zoom in">+</button>
         <button
           class="btn small"
-          onclick={() =>
-            evalData &&
-            !evalData.empty &&
-            fitSheet(evalData.widthMm, evalData.heightMm, evalData.contentOriginMm[0], evalData.contentOriginMm[1])}
-          title="Fit the sheet into the canvas"
+          onclick={fitSheetView}
+          title="Fit the sheet into the canvas (F)"
           aria-label="Fit sheet"
         >Fit</button>
       </div>
-      <label class="check small" title="Show the grid (independent of snapping)">
+      <label class="check small" title="Show the grid (G; independent of snapping)">
         <input type="checkbox" bind:checked={showGrid} /> grid
       </label>
-      <label class="check small" title="Snap coordinates to the grid">
+      <label class="check small" title="Snap coordinates to the grid (S)">
         <input type="checkbox" bind:checked={snapToGrid} /> snap
       </label>
       <input class="mono" type="number" min="0.0001" step="0.5" style="width:68px" bind:value={gridStep} aria-label="Grid step" title={`Grid step in ${baseUnit}`} />

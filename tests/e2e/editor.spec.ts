@@ -42,7 +42,7 @@ async function addRectanglePoints(page: Page): Promise<void> {
 async function buildRectanglePiece(page: Page): Promise<void> {
   await addRectanglePoints(page);
   const points = section(page, "Points");
-  await page.locator("#start-point").selectOption({ label: "A" });
+  await page.locator("#start-point").selectOption({ label: "1" });
   await page.getByLabel("Connection type").selectOption("line");
   await page.getByRole("button", { name: "Add connection", exact: true }).click();
   for (const index of [1, 2, 3]) {
@@ -188,7 +188,7 @@ test("piece canvas: grid, stable view, pan/zoom, fixed-size points, drag clamp, 
 
   // Adding connections must not move, zoom or refit the canvas.
   const points = section(page, "Points");
-  await page.locator("#start-point").selectOption({ label: "A" });
+  await page.locator("#start-point").selectOption({ label: "1" });
   await page.getByLabel("Connection type").selectOption("line");
   const addConnection = page.getByRole("button", { name: "Add connection", exact: true });
   await addConnection.click();
@@ -323,7 +323,7 @@ test("piece points: start/last/active colours, cursor icons, arrow keys and glob
 
   // Start point is teal; the last connection target is amber. Connection mode
   // stays active so several targets can be clicked in a row.
-  await page.locator("#start-point").selectOption({ label: "A" });
+  await page.locator("#start-point").selectOption({ label: "1" });
   await expect.poll(() => fillOf(0)).toBe("#1f6f5c");
   await page.getByLabel("Connection type").selectOption("line");
   await page.getByRole("button", { name: "Add connection", exact: true }).click();
@@ -535,7 +535,7 @@ test("piece connection mode is sticky, survives type changes and Escape stops mo
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "+ Add point" })).toHaveAttribute("aria-pressed", "false");
 
-  await page.locator("#start-point").selectOption({ label: "A" });
+  await page.locator("#start-point").selectOption({ label: "1" });
   await page.getByLabel("Connection type").selectOption("line");
   const addConnection = page.getByRole("button", { name: "Add connection", exact: true });
   await addConnection.click();
@@ -906,6 +906,238 @@ test("fabric roll: ghost drag and nudge, Escape cancel, clamping and rapid steps
   await page.keyboard.press("Control+ArrowUp");
   await expect.poll(async () => Number(await placementY.inputValue())).toBeCloseTo(cellStart + 3.1, 4);
   await expect(page.locator(".error-box")).toHaveCount(0);
+});
+
+test("piece point numbering, connection titles and double-click connection editor", async ({ page }) => {
+  await openApp(page);
+  await addRectanglePoints(page);
+  const points = section(page, "Points");
+  const names = await points
+    .locator('input[aria-label="Point name"]')
+    .evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
+  expect(names).toEqual(["1", "2", "3", "4"]);
+
+  const connections = section(page, "Connections");
+  await page.locator("#start-point").selectOption({ label: "1" });
+  await page.getByLabel("Connection type").selectOption("line");
+  await page.getByRole("button", { name: "Add connection", exact: true }).click();
+  for (const index of [1, 2, 3]) {
+    await points.getByRole("button", { name: "Use as target" }).nth(index).click();
+  }
+  await page.getByLabel("Connection type").selectOption("close");
+  await points.getByRole("button", { name: "Close here" }).first().click();
+  await page.keyboard.press("Escape");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(connections.locator(".card-title")).toHaveText([
+    "#1 A · line → 2",
+    "#2 B · line → 3",
+    "#3 C · line → 4",
+    "#4 D · close",
+  ]);
+
+  // Double-click the midpoint of the first rendered edge (between points 1 and 2).
+  const dots = page.locator("svg.overlay g.point-handle circle.point-dot");
+  const first = await centerOf(dots.nth(0));
+  const second = await centerOf(dots.nth(1));
+  await page.mouse.dblclick((first.x + second.x) / 2, (first.y + second.y) / 2);
+  const dialog = page.locator(".connection-modal");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".modal-head h2")).toHaveText("#1 A · line → 2");
+
+  // Editing in the dialog updates the connection live.
+  await dialog.locator("select").first().selectOption("parabola");
+  await expect(dialog.locator(".modal-head h2")).toHaveText("#1 A · parabola → 2");
+  await expect(connections.locator(".card-title").first()).toHaveText("#1 A · parabola → 2");
+
+  // Escape closes the dialog and leaves the editor untouched.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  // Another edge opens its own dialog; clicking the backdrop closes it.
+  const third = await centerOf(dots.nth(2));
+  await page.mouse.dblclick((second.x + third.x) / 2, (second.y + third.y) / 2);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".modal-head h2")).toHaveText("#2 B · line → 3");
+  await page.locator(".modal-backdrop").click({ position: { x: 5, y: 5 } });
+  await expect(dialog).toHaveCount(0);
+});
+
+test("keyboard shortcuts, shortcut help modal and input guards", async ({ page }) => {
+  await openApp(page);
+
+  // Help modal opens with ? (Shift+/) and lists the shortcut groups.
+  await page.keyboard.press("Shift+/");
+  const shortcuts = page.locator(".shortcuts-modal");
+  await expect(shortcuts).toBeVisible();
+  await expect(shortcuts).toContainText("Save project");
+  await expect(shortcuts).toContainText("Open project");
+  await expect(shortcuts).toContainText("New project");
+  await expect(shortcuts).toContainText("Toggle Add point mode");
+  await expect(shortcuts).toContainText("Toggle Add connection mode");
+  await expect(shortcuts).toContainText("Next connection type");
+  await expect(shortcuts).toContainText("Double-click");
+  await page.keyboard.press("Escape");
+  await expect(shortcuts).toHaveCount(0);
+
+  // Typing in an input must not trigger single-letter shortcuts.
+  const nameInput = page.getByLabel("Project name");
+  await nameInput.fill("");
+  await nameInput.click();
+  await nameInput.press("g");
+  await page.keyboard.press("Shift+/");
+  await expect(page.locator(".shortcuts-modal")).toHaveCount(0);
+  await expect(page.locator(".grid-layer")).toHaveCount(1);
+  expect(await nameInput.inputValue()).toMatch(/^g[?/]$/);
+  await nameInput.fill("Untitled project");
+  await nameInput.evaluate((element) => (element as HTMLInputElement).blur());
+
+  // Piece modes and connection type shortcuts.
+  await page.keyboard.press("p");
+  await expect(page.getByRole("button", { name: /Adding points/ })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "+ Add point" })).toHaveAttribute("aria-pressed", "false");
+
+  await addRectanglePoints(page);
+  await page.locator("#start-point").selectOption({ label: "1" });
+  const typeSelect = page.getByLabel("Connection type");
+  await expect(typeSelect).toHaveValue("line");
+  await page.keyboard.press("t");
+  await expect(typeSelect).toHaveValue("parabola");
+  await page.keyboard.press("Shift+t");
+  await expect(typeSelect).toHaveValue("line");
+  await page.keyboard.press("4");
+  await expect(typeSelect).toHaveValue("tangent_arc");
+  await page.keyboard.press("1");
+  await expect(typeSelect).toHaveValue("line");
+  await page.keyboard.press("c");
+  const addConnection = page.getByRole("button", { name: "Add connection", exact: true });
+  await expect(addConnection).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(addConnection).toHaveAttribute("aria-pressed", "false");
+
+  // Grid, snap and selection cycling.
+  await page.keyboard.press("g");
+  await expect(page.locator(".grid-layer")).toHaveCount(0);
+  await page.keyboard.press("g");
+  await expect(page.locator(".grid-layer")).toHaveCount(1);
+  const snapCheckbox = page.locator(".toolbar-row label.check").filter({ hasText: "snap" }).locator('input[type="checkbox"]');
+  await page.keyboard.press("s");
+  await expect(snapCheckbox).not.toBeChecked();
+  await page.keyboard.press("s");
+  await expect(snapCheckbox).toBeChecked();
+
+  const handles = page.locator("svg.overlay g.point-handle");
+  await page.keyboard.press("]");
+  await expect(handles.nth(0)).toHaveClass(/selected/);
+  await page.keyboard.press("]");
+  await expect(handles.nth(1)).toHaveClass(/selected/);
+  await page.keyboard.press("[");
+  await expect(handles.nth(0)).toHaveClass(/selected/);
+
+  // Shift+P adds a point at the origin; Shift+A adds an annotation.
+  await page.keyboard.press("Shift+p");
+  await expect(handles).toHaveCount(5);
+  const annotations = await openSection(page, "Free annotations");
+  await page.keyboard.press("Shift+a");
+  await expect(annotations.locator(".card")).toHaveCount(1);
+
+  // Tab switching, New modal, Save download and Open file chooser.
+  await page.keyboard.press("Alt+2");
+  await expect(page.locator("button.tab.active")).toContainText("Sheet");
+  await page.keyboard.press("Alt+3");
+  await expect(page.locator("button.tab.active")).toContainText("Fabric rolls");
+  await page.keyboard.press("Alt+1");
+  await expect(page.locator("button.tab.active")).toContainText("Piece editor");
+
+  await page.keyboard.press("Control+Alt+n");
+  await expect(page.getByRole("dialog", { name: "New project" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "New project" })).toHaveCount(0);
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.keyboard.press("Control+s"),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/\.myogproj$/);
+
+  const chooserPromise = page.waitForEvent("filechooser");
+  await page.keyboard.press("Control+o");
+  const chooser = await chooserPromise;
+  expect(chooser).toBeTruthy();
+});
+
+test("sheet shortcuts and Sheet instances panel fits long labels without horizontal scrolling", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  await page.locator("#piece-label").fill("Toto je popisek který se ukáže na plátně a je opravdu velmi velmi dlouhý");
+  await page.keyboard.press("Alt+2");
+  await expect(page.locator("button.tab.active")).toContainText("Sheet");
+  await page.waitForTimeout(200);
+
+  const panel = page.locator("aside.panel").first();
+  await page.keyboard.press("a");
+  await expect(panel.locator(".card")).toHaveCount(1);
+  await page.keyboard.press("Shift+d");
+  await expect(panel.locator(".card")).toHaveCount(2);
+  await page.keyboard.press("a");
+  await expect(panel.locator(".card")).toHaveCount(3);
+
+  const rotation = page.locator('input[id^="inst-r-"]');
+  await page.keyboard.press("r");
+  await expect(rotation).toHaveValue("90");
+  await page.keyboard.press("Shift+r");
+  await expect(rotation).toHaveValue("0");
+
+  const selectedBefore = await panel.locator(".card.selected").getAttribute("id");
+  await page.keyboard.press("[");
+  await expect(panel.locator(".card.selected")).toHaveCount(1);
+  await page.keyboard.press("]");
+  await expect(panel.locator(".card.selected")).toHaveCount(1);
+  void selectedBefore;
+
+  await page.keyboard.press("g");
+  await expect(page.locator(".grid-layer")).toHaveCount(0);
+  await page.keyboard.press("g");
+  await expect(page.locator(".grid-layer")).toHaveCount(1);
+  const snapCheckbox = page.locator(".toolbar-row label.check").filter({ hasText: "snap" }).locator('input[type="checkbox"]');
+  await page.keyboard.press("s");
+  await expect(snapCheckbox).not.toBeChecked();
+  await page.keyboard.press("s");
+  await expect(snapCheckbox).toBeChecked();
+
+  // Long labels must not widen cards or push the remove buttons out of view.
+  const panelBox = await panel.boundingBox();
+  if (!panelBox) throw new Error("Sheet instances panel missing");
+  const scroll = panel.locator(".panel-scroll");
+  const metrics = await scroll.evaluate((element) => ({
+    scrollWidth: element.scrollWidth,
+    clientWidth: element.clientWidth,
+  }));
+  expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+  const headMetrics = await panel.locator(".panel-head").evaluate((element) => ({
+    scrollWidth: element.scrollWidth,
+    clientWidth: element.clientWidth,
+  }));
+  expect(headMetrics.scrollWidth).toBeLessThanOrEqual(headMetrics.clientWidth + 1);
+  await expect(panel.locator(".panel-head button")).toHaveCount(2);
+  for (const button of await panel.locator(".panel-head button").all()) {
+    await expect(button).toBeInViewport();
+  }
+  const removeButtons = panel.locator(".card-head button.danger");
+  await expect(removeButtons).toHaveCount(3);
+  for (const button of await removeButtons.all()) {
+    const box = await button.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x + box!.width).toBeLessThanOrEqual(panelBox.x + panelBox.width + 0.5);
+    expect(box!.x).toBeGreaterThanOrEqual(panelBox.x);
+  }
+
+  // Fabric shortcut smoke test: Alt+3 and A run auto layout.
+  await page.keyboard.press("Alt+3");
+  await expect(page.locator("button.tab.active")).toContainText("Fabric rolls");
+  await page.waitForTimeout(200);
+  await page.keyboard.press("a");
+  await expect(section(page, "Placements").locator(".card")).toHaveCount(1);
 });
 
 test("project files: save, new, load, validation errors and autosave restore", async ({ page }) => {

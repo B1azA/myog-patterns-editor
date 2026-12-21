@@ -4,15 +4,19 @@
   import FabricTab from "./lib/components/FabricTab.svelte";
   import PieceTab from "./lib/components/PieceTab.svelte";
   import SheetTab from "./lib/components/SheetTab.svelte";
+  import { SHORTCUT_GROUPS, hasOpenModal, isEditableTarget } from "./lib/shortcuts";
   import { UNIT_OPTIONS } from "./lib/units";
   import type { Unit } from "./lib/project/types";
 
   let fileInput: HTMLInputElement;
   let newUnit = $state<Unit>("cm");
   let modal = $state<null | { kind: "new" } | { kind: "loadErrors"; errors: string[] }>(null);
+  let shortcutsOpen = $state(false);
 
   onMount(() => {
     void app.init();
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   });
 
   $effect(() => {
@@ -64,34 +68,82 @@
   }
 
   function onKeyDown(event: KeyboardEvent): void {
-    const target = event.target as HTMLElement | null;
-    const editing =
-      target !== null &&
-      (target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.tagName === "SELECT" ||
-        target.isContentEditable);
+    const key = event.key;
+    const lower = key.toLowerCase();
     const mod = event.ctrlKey || event.metaKey;
-    if (mod && event.key.toLowerCase() === "s") {
+    const editing = isEditableTarget(event.target);
+
+    const helpKey = key === "?" || (key === "/" && event.shiftKey);
+    if (shortcutsOpen) {
+      if (key === "Escape" || helpKey || key === "F1") {
+        event.preventDefault();
+        event.stopPropagation();
+        shortcutsOpen = false;
+      } else {
+        event.stopPropagation();
+      }
+      return;
+    }
+    if (modal) {
+      if (key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        modal = null;
+      } else {
+        event.stopPropagation();
+      }
+      return;
+    }
+    if (hasOpenModal()) return;
+
+    if (mod && !event.altKey && lower === "s") {
       event.preventDefault();
+      event.stopPropagation();
       app.saveProjectFile();
       return;
     }
-    if (!mod || editing) return;
-    const key = event.key.toLowerCase();
-    if (key === "z" && !event.shiftKey) {
+    if (mod && !event.altKey && lower === "o") {
       event.preventDefault();
-      app.undo();
-    } else if ((key === "z" && event.shiftKey) || key === "y") {
+      event.stopPropagation();
+      openFilePicker();
+      return;
+    }
+    if (mod && event.altKey && lower === "n") {
       event.preventDefault();
-      app.redo();
+      event.stopPropagation();
+      modal = { kind: "new" };
+      return;
+    }
+    if (event.altKey && !mod && !event.shiftKey && ["1", "2", "3"].includes(key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      app.ui.activeTab = key === "1" ? "piece" : key === "2" ? "sheet" : "fabric";
+      return;
+    }
+    if ((helpKey && !editing) || key === "F1") {
+      event.preventDefault();
+      event.stopPropagation();
+      shortcutsOpen = true;
+      return;
+    }
+    if (mod && !editing) {
+      if (lower === "z" && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        app.undo();
+        return;
+      }
+      if ((lower === "z" && event.shiftKey) || lower === "y") {
+        event.preventDefault();
+        event.stopPropagation();
+        app.redo();
+        return;
+      }
     }
   }
 
   const activeTab = $derived(app.ui.activeTab);
 </script>
-
-<svelte:window onkeydown={onKeyDown} />
 
 {#if !app.engineReady}
   <div class="overlay-screen">
@@ -131,9 +183,9 @@
       </select>
     </label>
     <div class="sep"></div>
-    <button class="btn" onclick={() => (modal = { kind: "new" })} title="Start a new project">New</button>
-    <button class="btn" onclick={openFilePicker} title="Open a .myogproj file">Open</button>
-    <button class="btn" onclick={() => app.saveProjectFile()} title="Download the project file (Ctrl+S)">Save</button>
+    <button class="btn" onclick={() => (modal = { kind: "new" })} title="Start a new project (Ctrl/Cmd+Alt+N)">New</button>
+    <button class="btn" onclick={openFilePicker} title="Open a .myogproj file (Ctrl/Cmd+O)">Open</button>
+    <button class="btn" onclick={() => app.saveProjectFile()} title="Download the project file (Ctrl/Cmd+S)">Save</button>
     <input
       bind:this={fileInput}
       class="file-input-hidden"
@@ -143,8 +195,9 @@
       tabindex="-1"
     />
     <div class="sep"></div>
-    <button class="btn" disabled={!app.canUndo} onclick={() => app.undo()} title="Undo (Ctrl+Z)">Undo</button>
-    <button class="btn" disabled={!app.canRedo} onclick={() => app.redo()} title="Redo (Ctrl+Shift+Z)">Redo</button>
+    <button class="btn" disabled={!app.canUndo} onclick={() => app.undo()} title="Undo (Ctrl/Cmd+Z)">Undo</button>
+    <button class="btn" disabled={!app.canRedo} onclick={() => app.redo()} title="Redo (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)">Redo</button>
+    <button class="btn" onclick={() => (shortcutsOpen = true)} title="Keyboard shortcuts (?)" aria-keyshortcuts="Shift+/">Shortcuts</button>
     <div class="spacer"></div>
     <span class="engine-pill" title={`Pyodide ${app.engineInfo.pyodideVersion}`}>myog-patterns {app.engineInfo.libraryVersion}</span>
     <span class="topbar-label" title="Autosave to browser storage">
@@ -159,13 +212,13 @@
   </header>
 
   <nav class="tabs" aria-label="Editor sections">
-    <button class="tab" class:active={activeTab === "piece"} onclick={() => (app.ui.activeTab = "piece")}>
+    <button class="tab" class:active={activeTab === "piece"} onclick={() => (app.ui.activeTab = "piece")} title="Piece editor (Alt+1)">
       Piece editor <span class="count">{app.project.pieces.length}</span>
     </button>
-    <button class="tab" class:active={activeTab === "sheet"} onclick={() => (app.ui.activeTab = "sheet")}>
+    <button class="tab" class:active={activeTab === "sheet"} onclick={() => (app.ui.activeTab = "sheet")} title="Sheet (Alt+2)">
       Sheet <span class="count">{app.project.sheet.instances.length}</span>
     </button>
-    <button class="tab" class:active={activeTab === "fabric"} onclick={() => (app.ui.activeTab = "fabric")}>
+    <button class="tab" class:active={activeTab === "fabric"} onclick={() => (app.ui.activeTab = "fabric")} title="Fabric rolls (Alt+3)">
       Fabric rolls <span class="count">{app.project.rolls.length}</span>
     </button>
   </nav>
@@ -222,6 +275,51 @@
       </div>
       <div class="modal-foot">
         <button class="btn primary" onclick={() => (modal = null)}>Close</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if shortcutsOpen}
+  <div
+    class="modal-backdrop"
+    role="presentation"
+    onclick={(event) => {
+      if (event.target === event.currentTarget) shortcutsOpen = false;
+    }}
+  >
+    <div class="modal shortcuts-modal" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+      <div class="modal-head">
+        <h2>Keyboard shortcuts</h2>
+        <button class="btn ghost" onclick={() => (shortcutsOpen = false)} aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted small mb">
+          Shortcuts are ignored while typing in inputs and selects; arrow keys in numeric fields keep their own stepping.
+          Use Ctrl on Windows/Linux or Cmd on macOS.
+        </p>
+        <div class="shortcut-groups">
+          {#each SHORTCUT_GROUPS as group (group.title)}
+            <section class="shortcut-group">
+              <h3>{group.title}</h3>
+              <div class="shortcut-list">
+                {#each group.shortcuts as item (item.label)}
+                  <div class="shortcut-row">
+                    <span>{item.label}</span>
+                    <span class="shortcut-keys">
+                      {#each item.keys as key (key)}
+                        <kbd>{key}</kbd>
+                      {/each}
+                    </span>
+                  </div>
+                {/each}
+              </div>
+            </section>
+          {/each}
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" onclick={() => (shortcutsOpen = false)}>Close</button>
       </div>
     </div>
   </div>

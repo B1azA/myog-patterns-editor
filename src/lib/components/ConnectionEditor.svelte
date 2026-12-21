@@ -1,0 +1,162 @@
+<script lang="ts">
+  import { CONNECTION_TYPES, connectionTitle } from "../connections";
+  import type { ConnectionDef, ConnectionType, PieceDef } from "../project/types";
+
+  let {
+    connection,
+    index,
+    count,
+    piece,
+    baseUnit,
+    edgeLetter = null,
+    showTitle = true,
+    onPatch,
+    onChangeType,
+    onMove,
+    onRemove,
+    onAddNotch,
+    onPatchNotch,
+    onRemoveNotch,
+  }: {
+    connection: ConnectionDef;
+    index: number;
+    count: number;
+    piece: PieceDef;
+    baseUnit: string;
+    edgeLetter?: string | null;
+    showTitle?: boolean;
+    onPatch: (id: string, patch: Partial<ConnectionDef>, key: string) => void;
+    onChangeType: (id: string, type: ConnectionType) => void;
+    onMove: (index: number, delta: number) => void;
+    onRemove: (id: string) => void;
+    onAddNotch: (connectionId: string) => void;
+    onPatchNotch: (
+      connectionId: string,
+      notchId: string,
+      patch: Partial<{ mode: "at" | "distance"; value: string; label: string }>,
+      key: string,
+    ) => void;
+    onRemoveNotch: (connectionId: string, notchId: string) => void;
+  } = $props();
+
+  const target = $derived(piece.points.find((item) => item.id === connection.toPointId));
+  const title = $derived(connectionTitle(index, connection, target, edgeLetter));
+</script>
+
+<div class="card connection-editor">
+  {#if showTitle}
+    <div class="card-head">
+      <span class="card-title">{title}</span>
+      <div class="row">
+        <button class="btn small" disabled={index === 0} onclick={() => onMove(index, -1)} title="Move earlier">↑</button>
+        <button class="btn small" disabled={index === count - 1} onclick={() => onMove(index, 1)} title="Move later">↓</button>
+        <button class="btn small danger" onclick={() => onRemove(connection.id)} title="Remove connection">✕</button>
+      </div>
+    </div>
+  {/if}
+  <div class="grid2">
+    <div class="field">
+      <label>Type</label>
+      <select value={connection.type} onchange={(event) => onChangeType(connection.id, event.currentTarget.value as ConnectionType)}>
+        {#each CONNECTION_TYPES as option (option.value)}
+          <option value={option.value}>{option.label}</option>
+        {/each}
+      </select>
+    </div>
+    {#if connection.type === "close"}
+      <div class="field">
+        <span class="field-label">Target</span>
+        <div class="small muted" style="padding-top:5px">Returns to the start point {piece.points.find((item) => item.id === piece.start.pointId)?.name ?? "?"}.</div>
+      </div>
+    {:else}
+      <div class="field">
+        <label>Target point</label>
+        <select value={connection.toPointId ?? ""} onchange={(event) => onPatch(connection.id, { toPointId: event.currentTarget.value || null }, "toPointId")}>
+          <option value="">— choose —</option>
+          {#each piece.points as point (point.id)}
+            <option value={point.id}>{point.name || "(unnamed)"}</option>
+          {/each}
+        </select>
+      </div>
+    {/if}
+  </div>
+  <div class="grid3 mt">
+    <div class="field">
+      <label>Allowance ({baseUnit})</label>
+      <input class="mono" value={connection.allowance} oninput={(event) => onPatch(connection.id, { allowance: event.currentTarget.value }, "allowance")} />
+    </div>
+    {#if connection.type === "parabola" || connection.type === "catenary"}
+      <div class="field">
+        <label>Sag ({baseUnit})</label>
+        <input class="mono" value={connection.sag} oninput={(event) => onPatch(connection.id, { sag: event.currentTarget.value }, "sag")} />
+      </div>
+    {:else if connection.type === "biarc"}
+      <div class="field">
+        <label>Split (0–1)</label>
+        <input class="mono" value={connection.split} oninput={(event) => onPatch(connection.id, { split: event.currentTarget.value }, "split")} />
+      </div>
+    {:else}
+      <div></div>
+    {/if}
+    <div class="field">
+      <label>Label</label>
+      <input value={connection.label} placeholder="optional" oninput={(event) => onPatch(connection.id, { label: event.currentTarget.value }, "label")} />
+    </div>
+  </div>
+  {#if connection.type !== "close"}
+    <div class="grid3 mt">
+      <div class="field">
+        <label>Corner radius ({baseUnit})</label>
+        <input class="mono" placeholder="none" value={connection.cornerRadius} oninput={(event) => onPatch(connection.id, { cornerRadius: event.currentTarget.value }, "cornerRadius")} />
+      </div>
+      <div class="field">
+        <label>Corner allowance ({baseUnit})</label>
+        <input class="mono" placeholder="none" value={connection.cornerAllowance} oninput={(event) => onPatch(connection.id, { cornerAllowance: event.currentTarget.value }, "cornerAllowance")} />
+      </div>
+      <div class="field">
+        <span class="field-label">Fold edge</span>
+        <label class="check" style="padding-top:5px">
+          <input type="checkbox" checked={connection.fold} onchange={(event) => onPatch(connection.id, { fold: event.currentTarget.checked }, "fold")} /> cut on fold edge
+        </label>
+      </div>
+    </div>
+  {:else}
+    <div class="mt">
+      <label class="check small">
+        <input type="checkbox" checked={connection.fold} onchange={(event) => onPatch(connection.id, { fold: event.currentTarget.checked }, "fold")} /> fold edge
+      </label>
+    </div>
+  {/if}
+  <div class="divider" style="margin:8px 0"></div>
+  <div class="row wrap" style="justify-content:space-between">
+    <span class="muted tiny">Notches on this edge</span>
+    <button class="btn small" onclick={() => onAddNotch(connection.id)}>+ Notch</button>
+  </div>
+  {#each connection.notches as notch (notch.id)}
+    <div class="row wrap mt">
+      <select style="width:96px" value={notch.mode} onchange={(event) => onPatchNotch(connection.id, notch.id, { mode: event.currentTarget.value as "at" | "distance" }, "mode")}>
+        <option value="at">fraction</option>
+        <option value="distance">distance</option>
+      </select>
+      <input
+        class="mono"
+        style="width:72px"
+        title={notch.mode === "at" ? "Fraction 0..1 along the edge" : `Distance in ${baseUnit}`}
+        value={notch.value}
+        oninput={(event) => onPatchNotch(connection.id, notch.id, { value: event.currentTarget.value }, "value")}
+      />
+      <span class="muted tiny">{notch.mode === "at" ? "0..1" : baseUnit}</span>
+      <input class="grow" placeholder="label" value={notch.label} oninput={(event) => onPatchNotch(connection.id, notch.id, { label: event.currentTarget.value }, "label")} />
+      <button class="btn small danger" onclick={() => onRemoveNotch(connection.id, notch.id)} title="Remove notch">✕</button>
+    </div>
+  {/each}
+  {#if !showTitle}
+    <div class="row wrap mt" style="justify-content:space-between">
+      <div class="row">
+        <button class="btn small" disabled={index === 0} onclick={() => onMove(index, -1)} title="Move earlier">↑ Move earlier</button>
+        <button class="btn small" disabled={index === count - 1} onclick={() => onMove(index, 1)} title="Move later">↓ Move later</button>
+      </div>
+      <button class="btn small danger" onclick={() => onRemove(connection.id)} title="Remove connection">Remove connection</button>
+    </div>
+  {/if}
+</div>

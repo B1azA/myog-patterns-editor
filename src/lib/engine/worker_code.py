@@ -525,6 +525,9 @@ def _edges_json(result) -> list[dict]:
             "allowanceMm": float(edge.allowance),
             "label": edge.label,
             "fold": bool(edge.fold),
+            "pointsMm": [
+                [round(float(x), 3), round(float(y), 3)] for x, y in edge.points
+            ],
         }
         for edge in result.edges
     ]

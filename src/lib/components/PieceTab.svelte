@@ -1,6 +1,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { app } from "../state/app.svelte";
+  import { CONNECTION_TYPES, connectionTitle } from "../connections";
+  import { hasOpenModal, isEditableTarget } from "../shortcuts";
+  import ConnectionEditor from "./ConnectionEditor.svelte";
   import * as mut from "../project/mutations";
   import type { EditOptions } from "../state/app.svelte";
   import { cleanNumber, formatLength, roundClean, unitFactor } from "../units";
@@ -24,14 +27,6 @@
   const DRAG_EDGE_INSET = 12; // px
   const REVEAL_PAD = 28; // px
 
-  const connectionTypes: { value: ConnectionType; label: string }[] = [
-    { value: "line", label: "Line" },
-    { value: "parabola", label: "Parabola" },
-    { value: "catenary", label: "Catenary" },
-    { value: "tangent_arc", label: "Tangent arc" },
-    { value: "biarc", label: "Biarc" },
-    { value: "close", label: "Close (return to start)" },
-  ];
   const operationTypes: { value: OperationType; label: string }[] = [
     { value: "add_notch", label: "Add notch" },
     { value: "add_dart", label: "Add dart" },
@@ -54,6 +49,7 @@
   let selectedPointId = $state<string | null>(null);
   let connectionType = $state<ConnectionType>("line");
   let connectionMode = $state(false);
+  let connectionDialogId = $state<string | null>(null);
   let newOperationType = $state<OperationType>("add_notch");
   let ghost = $state<{
     pointId: string;
@@ -192,6 +188,33 @@
       sx: stageW / 2 + (ghost.x - view.centerX) * scale,
       sy: stageH / 2 + (ghost.y - view.centerY) * scale,
     };
+  });
+
+  const connectionHitViews = $derived.by(() => {
+    if (!piece || !evaluation?.ok) return [];
+    const factor = baseFactor;
+    return piece.connections.flatMap((connection, index) => {
+      const edge = evaluation.edges.find((item) => item.index === index) ?? evaluation.edges[index];
+      if (!edge?.pointsMm?.length) return [];
+      const points = edge.pointsMm
+        .map(([x, y]) => `${worldToScreenX(x / factor).toFixed(2)},${worldToScreenY(y / factor).toFixed(2)}`)
+        .join(" ");
+      return [{ index, connectionId: connection.id, points }];
+    });
+  });
+
+  const dialogIndex = $derived(
+    piece && connectionDialogId
+      ? piece.connections.findIndex((item) => item.id === connectionDialogId)
+      : -1,
+  );
+  const dialogConnection = $derived(
+    piece && dialogIndex >= 0 ? (piece.connections[dialogIndex] ?? null) : null,
+  );
+  const dialogTitle = $derived.by(() => {
+    if (!piece || !dialogConnection || dialogIndex < 0) return "Connection parameters";
+    const target = piece.points.find((item) => item.id === dialogConnection.toPointId);
+    return connectionTitle(dialogIndex, dialogConnection, target, evaluation?.edges[dialogIndex]?.letter);
   });
 
   const sketchViews = $derived.by(() =>
@@ -398,6 +421,7 @@
       pendingRevealPointId = null;
       selectedPointId = null;
       connectionMode = false;
+      connectionDialogId = null;
       if (nudgeTimer) {
         clearTimeout(nudgeTimer);
         nudgeTimer = null;
@@ -630,6 +654,11 @@
     });
   }
 
+  function toggleAddPointMode(): void {
+    addPointMode = !addPointMode;
+    if (addPointMode) connectionMode = false;
+  }
+
   function toggleConnectionMode(): void {
     if (!piece) return;
     if (connectionMode) {
@@ -642,6 +671,29 @@
     }
     connectionMode = true;
     addPointMode = false;
+  }
+
+  function cycleConnectionType(delta: number): void {
+    const index = CONNECTION_TYPES.findIndex((option) => option.value === connectionType);
+    const next = CONNECTION_TYPES[(index + delta + CONNECTION_TYPES.length) % CONNECTION_TYPES.length];
+    if (next) connectionType = next.value;
+  }
+
+  function selectConnectionType(index: number): void {
+    const option = CONNECTION_TYPES[index];
+    if (option) connectionType = option.value;
+  }
+
+  function cycleSelectedPoint(delta: number): void {
+    if (!piece || piece.points.length === 0) return;
+    const current = piece.points.findIndex((point) => point.id === selectedPointId);
+    const next =
+      current < 0
+        ? delta > 0
+          ? 0
+          : piece.points.length - 1
+        : (current + delta + piece.points.length) % piece.points.length;
+    selectedPointId = piece.points[next].id;
   }
 
   // ----------------------------------------------------------- coordinates --
@@ -863,6 +915,15 @@
   }
 
   function handleWindowKeyDown(event: KeyboardEvent): void {
+    if (event.defaultPrevented) return;
+    if (connectionDialogId) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        connectionDialogId = null;
+      }
+      return;
+    }
+    if (hasOpenModal()) return;
     if (event.key === "Escape") {
       let handled = false;
       if (connectionMode) {
@@ -894,29 +955,113 @@
       if (handled) event.preventDefault();
       return;
     }
-    if (!piece || !selectedPointId || event.defaultPrevented) return;
-    const target = event.target as HTMLElement | null;
-    if (
-      target &&
-      (target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.tagName === "SELECT" ||
-        target.isContentEditable)
-    ) {
+    if (isEditableTarget(event.target)) return;
+    const key = event.key;
+    const lower = key.toLowerCase();
+    const mod = event.ctrlKey || event.metaKey;
+    const plain = !mod && !event.altKey;
+
+    if (key === "+" || key === "=") {
+      event.preventDefault();
+      zoomBy(1.25);
       return;
     }
+    if (key === "-") {
+      event.preventDefault();
+      zoomBy(1 / 1.25);
+      return;
+    }
+    if (plain && !event.shiftKey && lower === "f") {
+      event.preventDefault();
+      fitPiece();
+      return;
+    }
+    if (plain && !event.shiftKey && lower === "g") {
+      event.preventDefault();
+      showGrid = !showGrid;
+      return;
+    }
+    if (plain && !event.shiftKey && lower === "s") {
+      event.preventDefault();
+      snapToGrid = !snapToGrid;
+      return;
+    }
+    if (plain && !event.shiftKey && key === "[") {
+      event.preventDefault();
+      cycleSelectedPoint(-1);
+      return;
+    }
+    if (plain && !event.shiftKey && key === "]") {
+      event.preventDefault();
+      cycleSelectedPoint(1);
+      return;
+    }
+
     const directions: Record<string, [number, number]> = {
       ArrowLeft: [-1, 0],
       ArrowRight: [1, 0],
       ArrowUp: [0, -1],
       ArrowDown: [0, 1],
     };
-    const direction = directions[event.key];
-    if (!direction) return;
-    event.preventDefault();
-    const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
-    const step = baseStep * (event.ctrlKey || event.metaKey ? 0.1 : 1);
-    moveSelectedPointBy(direction[0] * step, direction[1] * step);
+    const direction = directions[key];
+    if (direction) {
+      if (!piece || !selectedPointId) return;
+      event.preventDefault();
+      const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
+      const step = baseStep * (event.ctrlKey || event.metaKey ? 0.1 : 1);
+      moveSelectedPointBy(direction[0] * step, direction[1] * step);
+      return;
+    }
+
+    if (!piece) return;
+    if (plain && !event.shiftKey && lower === "p") {
+      event.preventDefault();
+      toggleAddPointMode();
+      return;
+    }
+    if (plain && event.shiftKey && lower === "p") {
+      event.preventDefault();
+      addDefaultPoint();
+      return;
+    }
+    if (plain && !event.shiftKey && lower === "c") {
+      event.preventDefault();
+      toggleConnectionMode();
+      return;
+    }
+    if (plain && !event.shiftKey && lower === "t") {
+      event.preventDefault();
+      cycleConnectionType(1);
+      return;
+    }
+    if (plain && event.shiftKey && lower === "t") {
+      event.preventDefault();
+      cycleConnectionType(-1);
+      return;
+    }
+    if (plain && !event.shiftKey && /^[1-9]$/.test(key)) {
+      const index = Number(key) - 1;
+      if (index < CONNECTION_TYPES.length) {
+        event.preventDefault();
+        selectConnectionType(index);
+        return;
+      }
+    }
+    if (plain && event.shiftKey && lower === "n") {
+      event.preventDefault();
+      addPiece();
+      return;
+    }
+    if (plain && event.shiftKey && lower === "d") {
+      event.preventDefault();
+      duplicatePiece();
+      return;
+    }
+    if (plain && event.shiftKey && lower === "a") {
+      event.preventDefault();
+      addAnnotation();
+      return;
+    }
   }
 
   function stepExpressionInput(event: KeyboardEvent, apply: (value: string) => void): void {
@@ -966,6 +1111,7 @@
     editPiece((draft) => {
       draft.connections = draft.connections.filter((item) => item.id !== id);
     });
+    if (connectionDialogId === id) connectionDialogId = null;
   }
 
   function moveConnection(index: number, delta: number): void {
@@ -1228,8 +1374,8 @@
     <div class="panel-head">
       <h2>Pieces</h2>
       <div class="row">
-        <button class="btn small" onclick={addPiece} title="Add a new blank piece">+ New</button>
-        <button class="btn small" onclick={duplicatePiece} disabled={!piece} title="Duplicate the selected definition as an independent copy">Duplicate</button>
+        <button class="btn small" onclick={addPiece} title="Add a new blank piece (Shift+N)">+ New</button>
+        <button class="btn small" onclick={duplicatePiece} disabled={!piece} title="Duplicate the selected definition as an independent copy (Shift+D)">Duplicate</button>
         <button class="btn small danger" onclick={deletePiece} disabled={!piece} title="Delete the selected definition">Delete</button>
       </div>
     </div>
@@ -1279,18 +1425,15 @@
       <button
         class="btn"
         class:primary={addPointMode}
-        onclick={() => {
-          addPointMode = !addPointMode;
-          if (addPointMode) connectionMode = false;
-        }}
+        onclick={toggleAddPointMode}
         disabled={!piece}
-        title="Click empty canvas to add named points (Esc stops)"
+        title="Click empty canvas to add points (P; Esc stops)"
         aria-pressed={addPointMode}
       >
         {addPointMode ? "Adding points…" : "+ Add point"}
       </button>
-      <select bind:value={connectionType} aria-label="Connection type" style="min-width:150px" title="Connection type; can be changed while adding connections">
-        {#each connectionTypes as option (option.value)}
+      <select bind:value={connectionType} aria-label="Connection type" style="min-width:150px" title="Connection type (T / Shift+T cycles, 1–6 chooses directly)">
+        {#each CONNECTION_TYPES as option (option.value)}
           <option value={option.value}>{option.label}</option>
         {/each}
       </select>
@@ -1300,20 +1443,20 @@
         onclick={toggleConnectionMode}
         disabled={!piece}
         aria-pressed={connectionMode}
-        title="Stays active so you can click several target points; click again or press Esc to stop"
+        title="Stays active so you can click several target points (C; click again or press Esc to stop)"
       >
         Add connection
       </button>
       <span class="spacer"></span>
       <div class="row" role="group" aria-label="Canvas zoom">
-        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out" aria-label="Zoom out">−</button>
-        <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in" aria-label="Zoom in">+</button>
-        <button class="btn small" onclick={fitPiece} title="Fit the piece into the canvas" aria-label="Fit piece">Fit</button>
+        <button class="btn small" onclick={() => zoomBy(1 / 1.25)} title="Zoom out (-)" aria-label="Zoom out">−</button>
+        <button class="btn small" onclick={() => zoomBy(1.25)} title="Zoom in (+)" aria-label="Zoom in">+</button>
+        <button class="btn small" onclick={fitPiece} title="Fit the piece into the canvas (F)" aria-label="Fit piece">Fit</button>
       </div>
-      <label class="check small" title="Show the grid (independent of snapping)">
+      <label class="check small" title="Show the grid (G; independent of snapping)">
         <input type="checkbox" bind:checked={showGrid} /> grid
       </label>
-      <label class="check small" title="Snap point coordinates to the grid">
+      <label class="check small" title="Snap point coordinates to the grid (S)">
         <input type="checkbox" bind:checked={snapToGrid} /> snap
       </label>
       <input class="mono" type="number" min="0.0001" step="0.5" style="width:68px" bind:value={gridStep} aria-label="Grid step" title={`Grid step in ${baseUnit}`} />
@@ -1356,6 +1499,24 @@
               {/each}
             </g>
           {/if}
+          {#each connectionHitViews as hit (hit.connectionId)}
+            <polyline
+              class="connection-hit"
+              points={hit.points}
+              fill="none"
+              stroke="transparent"
+              stroke-width="14"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              pointer-events="stroke"
+              onpointerdown={(event) => event.stopPropagation()}
+              ondblclick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                connectionDialogId = hit.connectionId;
+              }}
+            />
+          {/each}
           {#each pointViews as point (point.id)}
             <g
               class="point-handle"
@@ -1596,7 +1757,7 @@
                   />
                 </div>
                 <div class="row wrap mt" style="justify-content:space-between">
-                  <span class="muted tiny">#{index + 1}{point.name ? ` · ${point.name}` : ""}</span>
+                  <span class="muted tiny">#{index + 1}{point.name && point.name !== String(index + 1) ? ` · ${point.name}` : ""}</span>
                   <div class="row">
                     {#if connectionMode}
                       <button class="btn small primary" onclick={(event) => { event.stopPropagation(); addConnectionToTarget(point.id); }}>
@@ -1651,113 +1812,21 @@
               <div class="muted small mb">No connections yet. Pick a type in the canvas toolbar and click “Add connection”.</div>
             {/if}
             {#each piece.connections as connection, index (connection.id)}
-              {@const target = piece.points.find((item) => item.id === connection.toPointId)}
-              <div class="card">
-                <div class="card-head">
-                  <span class="card-title">#{index + 1} · {connection.type}{connection.type !== "close" && target ? ` → ${target.name}` : ""}</span>
-                  <div class="row">
-                    <button class="btn small" disabled={index === 0} onclick={() => moveConnection(index, -1)} title="Move earlier">↑</button>
-                    <button class="btn small" disabled={index === piece.connections.length - 1} onclick={() => moveConnection(index, 1)} title="Move later">↓</button>
-                    <button class="btn small danger" onclick={() => removeConnection(connection.id)} title="Remove connection">✕</button>
-                  </div>
-                </div>
-                <div class="grid2">
-                  <div class="field">
-                    <label>Type</label>
-                    <select value={connection.type} onchange={(event) => changeConnectionType(connection.id, event.currentTarget.value as ConnectionType)}>
-                      {#each connectionTypes as option (option.value)}
-                        <option value={option.value}>{option.label}</option>
-                      {/each}
-                    </select>
-                  </div>
-                  {#if connection.type === "close"}
-                    <div class="field">
-                      <span class="field-label">Target</span>
-                      <div class="small muted" style="padding-top:5px">Returns to the start point {piece.points.find((item) => item.id === piece.start.pointId)?.name ?? "?"}.</div>
-                    </div>
-                  {:else}
-                    <div class="field">
-                      <label>Target point</label>
-                      <select value={connection.toPointId ?? ""} onchange={(event) => patchConnection(connection.id, { toPointId: event.currentTarget.value || null }, "toPointId")}>
-                        <option value="">— choose —</option>
-                        {#each piece.points as point (point.id)}
-                          <option value={point.id}>{point.name || "(unnamed)"}</option>
-                        {/each}
-                      </select>
-                    </div>
-                  {/if}
-                </div>
-                <div class="grid3 mt">
-                  <div class="field">
-                    <label>Allowance ({baseUnit})</label>
-                    <input class="mono" value={connection.allowance} oninput={(event) => patchConnection(connection.id, { allowance: event.currentTarget.value }, "allowance")} />
-                  </div>
-                  {#if connection.type === "parabola" || connection.type === "catenary"}
-                    <div class="field">
-                      <label>Sag ({baseUnit})</label>
-                      <input class="mono" value={connection.sag} oninput={(event) => patchConnection(connection.id, { sag: event.currentTarget.value }, "sag")} />
-                    </div>
-                  {:else if connection.type === "biarc"}
-                    <div class="field">
-                      <label>Split (0–1)</label>
-                      <input class="mono" value={connection.split} oninput={(event) => patchConnection(connection.id, { split: event.currentTarget.value }, "split")} />
-                    </div>
-                  {:else}
-                    <div></div>
-                  {/if}
-                  <div class="field">
-                    <label>Label</label>
-                    <input value={connection.label} placeholder="optional" oninput={(event) => patchConnection(connection.id, { label: event.currentTarget.value }, "label")} />
-                  </div>
-                </div>
-                {#if connection.type !== "close"}
-                  <div class="grid3 mt">
-                    <div class="field">
-                      <label>Corner radius ({baseUnit})</label>
-                      <input class="mono" placeholder="none" value={connection.cornerRadius} oninput={(event) => patchConnection(connection.id, { cornerRadius: event.currentTarget.value }, "cornerRadius")} />
-                    </div>
-                    <div class="field">
-                      <label>Corner allowance ({baseUnit})</label>
-                      <input class="mono" placeholder="none" value={connection.cornerAllowance} oninput={(event) => patchConnection(connection.id, { cornerAllowance: event.currentTarget.value }, "cornerAllowance")} />
-                    </div>
-                    <div class="field">
-                      <span class="field-label">Fold edge</span>
-                      <label class="check" style="padding-top:5px">
-                        <input type="checkbox" checked={connection.fold} onchange={(event) => patchConnection(connection.id, { fold: event.currentTarget.checked }, "fold")} /> cut on fold edge
-                      </label>
-                    </div>
-                  </div>
-                {:else}
-                  <div class="mt">
-                    <label class="check small">
-                      <input type="checkbox" checked={connection.fold} onchange={(event) => patchConnection(connection.id, { fold: event.currentTarget.checked }, "fold")} /> fold edge
-                    </label>
-                  </div>
-                {/if}
-                <div class="divider" style="margin:8px 0"></div>
-                <div class="row wrap" style="justify-content:space-between">
-                  <span class="muted tiny">Notches on this edge</span>
-                  <button class="btn small" onclick={() => addNotch(connection.id)}>+ Notch</button>
-                </div>
-                {#each connection.notches as notch (notch.id)}
-                  <div class="row wrap mt">
-                    <select style="width:96px" value={notch.mode} onchange={(event) => patchNotch(connection.id, notch.id, { mode: event.currentTarget.value as "at" | "distance" }, "mode")}>
-                      <option value="at">fraction</option>
-                      <option value="distance">distance</option>
-                    </select>
-                    <input
-                      class="mono"
-                      style="width:72px"
-                      title={notch.mode === "at" ? "Fraction 0..1 along the edge" : `Distance in ${baseUnit}`}
-                      value={notch.value}
-                      oninput={(event) => patchNotch(connection.id, notch.id, { value: event.currentTarget.value }, "value")}
-                    />
-                    <span class="muted tiny">{notch.mode === "at" ? "0..1" : baseUnit}</span>
-                    <input class="grow" placeholder="label" value={notch.label} oninput={(event) => patchNotch(connection.id, notch.id, { label: event.currentTarget.value }, "label")} />
-                    <button class="btn small danger" onclick={() => removeNotch(connection.id, notch.id)} title="Remove notch">✕</button>
-                  </div>
-                {/each}
-              </div>
+              <ConnectionEditor
+                {connection}
+                {index}
+                count={piece.connections.length}
+                {piece}
+                {baseUnit}
+                edgeLetter={evaluation?.edges[index]?.letter ?? null}
+                onPatch={patchConnection}
+                onChangeType={changeConnectionType}
+                onMove={moveConnection}
+                onRemove={removeConnection}
+                onAddNotch={addNotch}
+                onPatchNotch={patchNotch}
+                onRemoveNotch={removeNotch}
+              />
             {/each}
           </div>
         </details>
@@ -2018,7 +2087,7 @@
           <summary><span class="summary-title">Free annotations <span class="badge">{piece.annotations.length}</span></span></summary>
           <div class="section-body">
             <div class="row mb">
-              <button class="btn small" onclick={addAnnotation}>+ Annotation</button>
+              <button class="btn small" onclick={addAnnotation} title="Add a free annotation (Shift+A)">+ Annotation</button>
               <span class="muted tiny">Single-line text placed in final piece coordinates after operations.</span>
             </div>
             {#each piece.annotations as annotation (annotation.id)}
@@ -2143,3 +2212,41 @@
     </div>
   </aside>
 </div>
+
+{#if piece && dialogConnection && dialogIndex >= 0}
+  <div
+    class="modal-backdrop"
+    role="presentation"
+    onclick={(event) => {
+      if (event.target === event.currentTarget) connectionDialogId = null;
+    }}
+  >
+    <div class="modal connection-modal" role="dialog" aria-modal="true" aria-label={`Edit ${dialogTitle}`}>
+      <div class="modal-head">
+        <h2>{dialogTitle}</h2>
+        <button class="btn ghost" onclick={() => (connectionDialogId = null)} aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <ConnectionEditor
+          connection={dialogConnection}
+          index={dialogIndex}
+          count={piece.connections.length}
+          {piece}
+          {baseUnit}
+          edgeLetter={evaluation?.edges[dialogIndex]?.letter ?? null}
+          showTitle={false}
+          onPatch={patchConnection}
+          onChangeType={changeConnectionType}
+          onMove={moveConnection}
+          onRemove={removeConnection}
+          onAddNotch={addNotch}
+          onPatchNotch={patchNotch}
+          onRemoveNotch={removeNotch}
+        />
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" onclick={() => (connectionDialogId = null)}>Close</button>
+      </div>
+    </div>
+  </div>
+{/if}
