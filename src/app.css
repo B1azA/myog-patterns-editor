@@ -549,6 +549,32 @@ label.check {
   background: #ffffff;
 }
 
+/* Piece editor: keep preview line weights constant on screen at any zoom or piece size. */
+.piece-preview svg .cut,
+.piece-preview svg .calibration {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.6px;
+}
+
+.piece-preview svg .stitch {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.2px;
+}
+
+.piece-preview svg .fold {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.5px;
+}
+
+.piece-preview svg .dart,
+.piece-preview svg .dart-center,
+.piece-preview svg .grainline,
+.piece-preview svg .notch,
+.piece-preview svg .hole-notch {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.2px;
+}
+
 :root[data-theme="dark"] .piece-preview svg .cut {
   stroke: #f1f5f3 !important;
 }

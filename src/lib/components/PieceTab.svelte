@@ -43,6 +43,7 @@
   ];
 
   let stageEl: HTMLDivElement | undefined = $state();
+  let previewLayer: HTMLDivElement | undefined = $state();
   let overlaySvg: SVGSVGElement | undefined = $state();
   let stageW = $state(0);
   let stageH = $state(0);
@@ -288,6 +289,27 @@
     const width = preview.viewBox[0] * view.zoom;
     const height = preview.viewBox[1] * view.zoom;
     return `left:${left}px;top:${top}px;width:${width}px;height:${height}px;`;
+  });
+
+  // Keep preview text readable at any zoom/piece size: scale font sizes in
+  // user units so on-screen text keeps a constant pixel size (like point handles).
+  $effect(() => {
+    const svg = validPreview?.svg;
+    const zoom = view.zoom;
+    const layer = previewLayer;
+    if (!svg || !layer || !Number.isFinite(zoom) || zoom <= 0) return;
+    for (const node of layer.querySelectorAll("svg text")) {
+      const element = node as SVGTextElement;
+      let original = element.dataset.originalFontSize;
+      if (original === undefined) {
+        original = element.getAttribute("font-size") ?? "";
+        if (original) element.dataset.originalFontSize = original;
+      }
+      const sizeMm = Number.parseFloat(original);
+      if (!Number.isFinite(sizeMm) || sizeMm <= 0) continue;
+      const targetPx = sizeMm * DEFAULT_ZOOM;
+      element.style.fontSize = `${targetPx / zoom}px`;
+    }
   });
 
   function clamp(value: number, min: number, max: number): number {
@@ -1642,7 +1664,7 @@
           </svg>
         {/if}
         {#if validPreview}
-          <div class="svg-preview-layer world piece-preview" class:stale={ghost !== null} style={previewWorldStyle}>{@html validPreview.svg}</div>
+          <div bind:this={previewLayer} class="svg-preview-layer world piece-preview" class:stale={ghost !== null} style={previewWorldStyle}>{@html validPreview.svg}</div>
         {/if}
         <svg
           bind:this={overlaySvg}

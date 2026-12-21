@@ -1543,6 +1543,34 @@ test("piece arc3 accumulates exactly two waypoints and arc uses an auto or expli
   await expect(pieceBadge(page)).toHaveText("valid");
 });
 
+test("piece preview text and lines keep constant screen size across zoom", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  const preview = page.locator(".piece-preview svg");
+  const text = preview.locator("text").first();
+  const cut = preview.locator(".cut").first();
+  await expect(cut).toHaveCSS("vector-effect", "non-scaling-stroke");
+  await expect(cut).toHaveCSS("stroke-width", "1.6px");
+  const textBoxBefore = await text.boundingBox();
+  if (!textBoxBefore) throw new Error("Preview text missing");
+  const stage = page.locator(".svg-stage");
+  const stageBox = await stage.boundingBox();
+  if (!stageBox) throw new Error("Stage missing");
+  await page.mouse.move(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
+  // Zoom far out: text used to shrink to unreadable size.
+  await page.mouse.wheel(0, 1200);
+  await page.waitForTimeout(250);
+  const textBoxFar = await text.boundingBox();
+  if (!textBoxFar) throw new Error("Preview text missing after zoom out");
+  expect(Math.abs(textBoxFar.height - textBoxBefore.height)).toBeLessThan(1.5);
+  // And zooming in keeps the same screen size instead of growing.
+  await page.mouse.wheel(0, -1800);
+  await page.waitForTimeout(250);
+  const textBoxNear = await text.boundingBox();
+  if (!textBoxNear) throw new Error("Preview text missing after zoom in");
+  expect(Math.abs(textBoxNear.height - textBoxBefore.height)).toBeLessThan(1.5);
+});
+
 test("piece point coordinates can reference other points and variables", async ({ page }) => {
   await openApp(page);
   await buildRectanglePiece(page);
