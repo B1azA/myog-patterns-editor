@@ -1543,6 +1543,54 @@ test("piece arc3 accumulates exactly two waypoints and arc uses an auto or expli
   await expect(pieceBadge(page)).toHaveText("valid");
 });
 
+test("piece point coordinates can reference other points and variables", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  const leftPanel = page.locator("aside.panel").first();
+  await leftPanel.getByRole("button", { name: "+ Variable" }).click();
+  await leftPanel.locator('input[placeholder="name"]').fill("width");
+  await leftPanel.locator('input[placeholder="expression"]').fill("2");
+  const points = section(page, "Points");
+  const xInputs = points.locator('input[aria-label="Point x expression"]');
+  const yInputs = points.locator('input[aria-label="Point y expression"]');
+  const original3x = await xInputs.nth(2).inputValue();
+  const handles = page.locator("svg.overlay g.point-handle");
+
+  await xInputs.nth(0).fill("0");
+  await yInputs.nth(0).fill("0");
+  await xInputs.nth(1).fill("[1].x + width");
+  await yInputs.nth(1).fill("[1].y + 1");
+  await expect
+    .poll(async () => (await handles.nth(1).locator("title").textContent()) ?? "")
+    .toContain("(2.00, 1.00)");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+
+  // Unknown point reference reports a clear error and keeps valid points visible.
+  await xInputs.nth(2).fill("[missing].x");
+  await expect(pieceBadge(page)).toHaveText("invalid");
+  await expect(page.locator(".error-box").first()).toContainText("Unknown point 'missing'");
+  await expect(handles).toHaveCount(3);
+  await xInputs.nth(2).fill(original3x);
+  await expect(pieceBadge(page)).toHaveText("valid");
+
+  // Circular references are rejected with a descriptive error.
+  await xInputs.nth(0).fill("[2].x");
+  await expect(pieceBadge(page)).toHaveText("invalid");
+  await expect(page.locator(".error-box").first()).toContainText("Circular point reference");
+  await xInputs.nth(0).fill("0");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+  await expect
+    .poll(async () => (await handles.nth(1).locator("title").textContent()) ?? "")
+    .toContain("(2.00, 1.00)");
+
+  // Invalid reference axis is rejected too.
+  await yInputs.nth(3).fill("[1].z");
+  await expect(pieceBadge(page)).toHaveText("invalid");
+  await expect(page.locator(".error-box").first()).toContainText("must use .x or .y");
+});
+
 test("piece edge selection highlights the connection and Delete removes it", async ({ page }) => {
   await openApp(page);
   await buildRectanglePiece(page);

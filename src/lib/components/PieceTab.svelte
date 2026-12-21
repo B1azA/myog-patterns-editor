@@ -1579,7 +1579,8 @@
       />
       <div class="info-box mt tiny">
         Expressions: <span class="mono">+ - * / ** ( )</span>, <span class="mono">min max abs sqrt sin cos tan</span> (degrees), <span class="mono">pi</span>. Coordinates and lengths use
-        <strong>{baseUnit}</strong>.
+        <strong>{baseUnit}</strong>. In point coordinates you can reference other points as
+        <span class="mono">[1].x</span> or <span class="mono">[1].y</span>, e.g. <span class="mono">[1].x + width</span>.
       </div>
     </div>
   </aside>
@@ -1927,6 +1928,8 @@
                   <input
                     class="mono grow"
                     aria-label="Point x expression"
+                    title="Expression; you can reference other points as [name].x / [name].y"
+                    placeholder="e.g. [1].x + width"
                     value={point.x}
                     oninput={(event) => patchPoint(point.id, { x: event.currentTarget.value }, "x")}
                     onkeydown={(event) => stepExpressionInput(event, (value) => patchPoint(point.id, { x: value }, "x"))}
@@ -1935,6 +1938,8 @@
                   <input
                     class="mono grow"
                     aria-label="Point y expression"
+                    title="Expression; you can reference other points as [name].x / [name].y"
+                    placeholder="e.g. [1].y + height"
                     value={point.y}
                     oninput={(event) => patchPoint(point.id, { y: event.currentTarget.value }, "y")}
                     onkeydown={(event) => stepExpressionInput(event, (value) => patchPoint(point.id, { y: value }, "y"))}

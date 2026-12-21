@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import warnings
 
 import numpy as np
@@ -91,6 +92,152 @@ def _evaluate_variables(defs, base=None, scope_name: str = "variables"):
         raise EditorError(str(exc), path=path, code="expression") from None
 
 
+_POINT_REF_RE = re.compile(r"\[\s*([^\[\]]+?)\s*\]\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)")
+
+
+class _PointCoordinateResolver:
+    """Evaluate point x/y expressions, allowing references like [1].x and [1].y."""
+
+    def __init__(self, piece: dict, scope: dict, prefix: str = ""):
+        self.piece = piece
+        self.scope = scope
+        self.prefix = prefix
+        self.points = list(piece.get("points", []))
+        self.names: list[str] = []
+        self.index_by_name: dict[str, int] = {}
+        for index, point in enumerate(self.points):
+            ppath = _sub(prefix, f"points[{index}]")
+            name = str(point.get("name", "")).strip()
+            if not name:
+                raise EditorError("Point name must not be empty", path=_sub(ppath, "name"), code="validation")
+            if name in self.index_by_name:
+                raise EditorError(f"Duplicate point name {name!r}", path=_sub(ppath, "name"), code="validation")
+            self.names.append(name)
+            self.index_by_name[name] = index
+        self.prepared: dict[tuple[int, str], tuple[object, list[tuple[int, str]], str]] = {}
+        self.compile_errors: dict[tuple[int, str], EditorError] = {}
+        self.token_labels: dict[str, str] = {}
+        prefix_base = "pt_ref_"
+        synthetic_prefix = prefix_base
+        suffix = 1
+        while any(str(key).startswith(synthetic_prefix) for key in scope):
+            synthetic_prefix = f"{prefix_base}{suffix}_"
+            suffix += 1
+        self.synthetic_prefix = synthetic_prefix
+        self._compile_all()
+        self.memo: dict[tuple[int, str], float] = {}
+        self._visiting: list[tuple[int, str]] = []
+
+    def _compile_all(self) -> None:
+        for index, point in enumerate(self.points):
+            for axis in ("x", "y"):
+                path = _sub(_sub(self.prefix, f"points[{index}]"), axis)
+                raw = point.get(axis, "")
+                refs: list[tuple[int, str]] = []
+                translated = raw
+                if isinstance(raw, str):
+                    def replace(match):
+                        ref_name = match.group(1).strip()
+                        ref_axis = match.group(2).lower()
+                        if ref_axis not in ("x", "y"):
+                            raise EditorError(
+                                f"Point reference [{ref_name}].{match.group(2)} must use .x or .y",
+                                path=path,
+                                code="expression",
+                            )
+                        if ref_name not in self.index_by_name:
+                            raise EditorError(
+                                f"Unknown point {ref_name!r} in reference [{ref_name}].{ref_axis}",
+                                path=path,
+                                code="expression",
+                            )
+                        ref_index = self.index_by_name[ref_name]
+                        synthetic = f"{self.synthetic_prefix}{ref_index}_{ref_axis}"
+                        self.token_labels[synthetic] = f"[{ref_name}].{ref_axis}"
+                        refs.append((ref_index, ref_axis))
+                        return synthetic
+                    try:
+                        translated = _POINT_REF_RE.sub(replace, raw)
+                    except EditorError as exc:
+                        self.compile_errors[(index, axis)] = exc
+                        refs = []
+                self.prepared[(index, axis)] = (translated, refs, path)
+
+    def _label(self, key: tuple[int, str]) -> str:
+        return f"[{self.names[key[0]]}].{key[1]}"
+
+    def _translate_error(self, message: str) -> str:
+        for synthetic, label in self.token_labels.items():
+            message = message.replace(synthetic, label)
+        return message
+
+    def resolve(self, index: int, axis: str) -> float:
+        key = (index, axis)
+        if key in self.memo:
+            return self.memo[key]
+        if key in self._visiting:
+            cycle_start = self._visiting.index(key)
+            cycle = self._visiting[cycle_start:] + [key]
+            chain = " -> ".join(self._label(item) for item in cycle)
+            path = self.prepared[key][2]
+            raise EditorError(f"Circular point reference: {chain}", path=path, code="expression")
+        if key in self.compile_errors:
+            raise self.compile_errors[key]
+        translated, refs, path = self.prepared[key]
+        self._visiting.append(key)
+        try:
+            raw = self.points[index].get(axis, "")
+            if raw is None or (isinstance(raw, str) and not raw.strip()):
+                raise EditorError(f"{axis} is required", path=path, code="expression")
+            local_scope = dict(self.scope)
+            for ref_index, ref_axis in refs:
+                value = self.resolve(ref_index, ref_axis)
+                local_scope[f"{self.synthetic_prefix}{ref_index}_{ref_axis}"] = value
+            try:
+                number = mp.evaluate_expression(translated, local_scope)
+            except mp.ExpressionError as exc:
+                raise EditorError(self._translate_error(str(exc)), path=path, code="expression") from None
+            value = float(number)
+        finally:
+            if self._visiting and self._visiting[-1] == key:
+                self._visiting.pop()
+        self.memo[key] = value
+        return value
+
+    def evaluate_all(self) -> list[dict]:
+        raw_points = []
+        for index, point in enumerate(self.points):
+            x_mm = float(mp.to_mm(self.resolve(index, "x")))
+            y_mm = float(mp.to_mm(self.resolve(index, "y")))
+            raw_points.append(
+                {
+                    "id": point["id"],
+                    "name": self.names[index],
+                    "xMm": x_mm,
+                    "yMm": y_mm,
+                }
+            )
+        return raw_points
+
+    def evaluate_best_effort(self) -> list[dict]:
+        raw_points = []
+        for index, point in enumerate(self.points):
+            try:
+                x_mm = float(mp.to_mm(self.resolve(index, "x")))
+                y_mm = float(mp.to_mm(self.resolve(index, "y")))
+            except EditorError:
+                continue
+            raw_points.append(
+                {
+                    "id": point["id"],
+                    "name": self.names[index],
+                    "xMm": x_mm,
+                    "yMm": y_mm,
+                }
+            )
+        return raw_points
+
+
 def _map_spec_path(path: str | None, piece: dict) -> str | None:
     """Translate library spec paths (snake_case/indices) to editor paths."""
     if not path:
@@ -166,24 +313,19 @@ def _build_piece_spec(
     except EditorError:
         raise
 
-    # Points
+    # Points (coordinates may reference other points as [name].x / [name].y)
     points_spec = {}
-    raw_points = []
     points_by_id = {}
     points_by_name = {}
-    for index, point in enumerate(piece.get("points", [])):
-        ppath = _sub(prefix, f"points[{index}]")
-        name = str(point.get("name", "")).strip()
-        if not name:
-            raise EditorError("Point name must not be empty", path=_sub(ppath, "name"), code="validation")
-        if name in points_by_name:
-            raise EditorError(f"Duplicate point name {name!r}", path=_sub(ppath, "name"), code="validation")
-        x_mm = _num_expr(point.get("x", ""), scope, _sub(ppath, "x"), length=True, name="x")
-        y_mm = _num_expr(point.get("y", ""), scope, _sub(ppath, "y"), length=True, name="y")
-        points_by_id[point["id"]] = {"id": point["id"], "name": name, "x_mm": x_mm, "y_mm": y_mm}
+    raw_points = _PointCoordinateResolver(piece, scope, prefix).evaluate_all()
+    for point_data in raw_points:
+        point_id = point_data["id"]
+        name = point_data["name"]
+        x_mm = point_data["xMm"]
+        y_mm = point_data["yMm"]
+        points_by_id[point_id] = {"id": point_id, "name": name, "x_mm": x_mm, "y_mm": y_mm}
         points_by_name[name] = (x_mm, y_mm)
         points_spec[name] = [x_mm, y_mm]
-        raw_points.append({"id": point["id"], "name": name, "xMm": x_mm, "yMm": y_mm})
 
     # Start
     start_path = _sub(prefix, "start")
@@ -728,22 +870,10 @@ def _raw_points_for_error(piece: dict, global_scope: dict) -> list[dict]:
         )
     except EditorError:
         return []
-    result = []
-    for index, point in enumerate(piece.get("points", [])):
-        try:
-            x_mm = _num_expr(point.get("x", ""), scope, f"points[{index}].x", length=True, name="x")
-            y_mm = _num_expr(point.get("y", ""), scope, f"points[{index}].y", length=True, name="y")
-        except EditorError:
-            continue
-        result.append(
-            {
-                "id": point["id"],
-                "name": str(point.get("name", "")).strip(),
-                "xMm": x_mm,
-                "yMm": y_mm,
-            }
-        )
-    return result
+    try:
+        return _PointCoordinateResolver(piece, scope).evaluate_best_effort()
+    except EditorError:
+        return []
 
 
 def _points_in_base(project: dict, raw_points: list[dict]) -> list[dict]:
