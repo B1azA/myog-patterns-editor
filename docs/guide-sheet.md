@@ -53,7 +53,9 @@ renders.
 - **Print & tiled pages** – choose paper (A0–A6, Letter, Legal, …),
   orientation, overlap and printable margin, then click **Print tiled pages /
   PDF**. Pages include registration marks, a 1:1 check bar and
-  “Print at 100%” instructions; the browser dialog creates the PDF.
+  “Print at 100%” instructions; the browser dialog creates the PDF. Pages with
+  a right or bottom neighbour also carry a dashed trim guide connecting the
+  registration crosses with a scissors symbol, so you know which margin to cut.
 - **Export** – **SVG sheet**, **DXF**, **Overview CSV** and **Overview JSON**.
   DXF uses separate layers (`CUT`, `STITCH`, `NOTCH`, `FOLD`, `FOLD_LINE`,
   `DART`, `LABEL`).

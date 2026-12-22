@@ -2392,6 +2392,8 @@ test("sheet: manual placement, overlap warning, rotation, exports and tiled prin
   await expect(page.locator(".print-page").first()).toBeVisible();
   const firstPageHtml = await page.locator(".print-page").first().innerHTML();
   expect(firstPageHtml).toContain("Print at 100%");
+  expect(firstPageHtml).toContain('class="trim-cut"');
+  expect(firstPageHtml).toContain('class="trim-scissors"');
   expect(await page.locator(".print-page").count()).toBeGreaterThanOrEqual(1);
   await page.emulateMedia({ media: "print" });
   await expect(page.locator(".app-shell")).toBeHidden();

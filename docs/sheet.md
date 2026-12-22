@@ -90,8 +90,11 @@ instances, material area, sheet area and utilization for the current layout.
 | **Printable margin** | Unprintable margin kept clear around page registration marks. |
 
 Click **Print tiled pages / PDF** to render pages with registration marks, page
-numbers, a 1:1 check bar and “Print at 100%” instructions. The browser print
-dialog produces the PDF; no server is involved.
+numbers, a 1:1 check bar and “Print at 100%” instructions. Pages with a
+neighbour on the right or bottom edge also show a red dashed trim guide
+connecting the registration crosses with a small scissors symbol; cut along
+that guide on one page and align the next page's crosses to the cut edge. The
+browser print dialog produces the PDF; no server is involved.
 
 ## Export
 

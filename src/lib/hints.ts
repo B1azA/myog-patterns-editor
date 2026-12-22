@@ -200,7 +200,7 @@ export const HINTS: Record<string, string> = {
   exportDxf: "Download the full sheet as DXF for CAD and cutting tools.",
   exportCsv: "Download a CSV overview of placed pieces, sizes and stitch lengths.",
   exportJson: "Download a JSON overview of the project, placements and measurements.",
-  printTiled: "Render tiled pages on the selected paper with registration marks and a 1:1 check bar, then print or save as PDF via the browser.",
+  printTiled: "Render tiled pages on the selected paper with registration marks, dashed trim guides with scissors on right/bottom shared edges, and a 1:1 check bar, then print or save as PDF via the browser.",
   autoLayout: "Packs the selected pieces on this roll using the current spacing and rotation settings; replaces current placements (undo restores them) (A).",
   rollAddPiece: "Adds one copy of the chosen piece definition to this roll at the next free position.",
   rollUseAll: "Include every piece definition in Auto layout again.",

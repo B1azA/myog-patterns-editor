@@ -8,8 +8,8 @@ on:
 
 env:
   LIBRARY_REPOSITORY: B1azA/myog-patterns
-  # Full commit SHA of library v0.0.14 (works without relying on pushed tags).
-  LIBRARY_REF: 5b4f98d844e9ea28146dbdf6268907e5ce25992d
+  # Full commit SHA of library v0.0.15 (works without relying on pushed tags).
+  LIBRARY_REF: 45e3e8bd6fd7066fedd4d407009977281203ffbf
   LIBRARY_DIR: ${{ github.workspace }}/library
 
 jobs:
