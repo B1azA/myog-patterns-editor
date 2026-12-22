@@ -1917,6 +1917,18 @@ test("canvas objects can be dragged and double-clicked to edit annotations, poin
   await annotationDialog.locator('button[aria-label="Close"]').click();
   await expect(annotationDialog).toHaveCount(0);
 
+  // Moving an annotation far right/up expands the preview instead of clipping it.
+  await annotationInputs.nth(0).fill("80");
+  await annotationInputs.nth(1).fill("-60");
+  await page.waitForTimeout(700);
+  const previewBox = await page.locator(".piece-preview svg").boundingBox();
+  const annotationTextBox = await page.locator(".piece-preview svg text.annotation").first().boundingBox();
+  if (!previewBox || !annotationTextBox) throw new Error("Annotation preview missing after moving");
+  expect(annotationTextBox.x).toBeGreaterThanOrEqual(previewBox.x - 1);
+  expect(annotationTextBox.y).toBeGreaterThanOrEqual(previewBox.y - 1);
+  expect(annotationTextBox.x + annotationTextBox.width).toBeLessThanOrEqual(previewBox.x + previewBox.width + 1);
+  expect(annotationTextBox.y + annotationTextBox.height).toBeLessThanOrEqual(previewBox.y + previewBox.height + 1);
+
   // Point double-click opens a point editor; dragging still works.
   const pointHandle = page.locator("svg.overlay g.point-handle").first();
   const pointBox = await pointHandle.boundingBox();

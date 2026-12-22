@@ -332,9 +332,10 @@
       const text = def.text || ann.text || " ";
       const sx = worldToScreenX(x);
       const sy = worldToScreenY(y);
-      const fontPx = size * baseFactor * DEFAULT_ZOOM;
-      const widthPx = Math.max(text.length, 1) * fontPx * 0.62;
-      const heightPx = fontPx * 1.15;
+      // Annotation text is rendered at its real physical size (WYSIWYG), so the
+      // overlay hit box must use the same world-space scale as the preview SVG.
+      const widthPx = Math.max(text.length, 1) * size * scale * 0.62;
+      const heightPx = size * scale * 1.15;
       const left = ann.anchor === "middle" ? -widthPx / 2 : ann.anchor === "end" ? -widthPx : 0;
       const top = -heightPx * 0.72;
       return [
@@ -582,7 +583,11 @@
     const zoom = view.zoom;
     const layer = previewLayer;
     if (!svg || !layer || !Number.isFinite(zoom) || zoom <= 0) return;
-    const textElements = Array.from(layer.querySelectorAll("svg text")) as SVGTextElement[];
+    // Keep generated labels readable at any zoom, but leave free annotations at
+    // their true physical size so they match library-computed bounds and exports.
+    const textElements = (Array.from(layer.querySelectorAll("svg text")) as SVGTextElement[]).filter(
+      (element) => !element.classList.contains("annotation"),
+    );
     for (const element of textElements) {
       if (element.dataset.originalFontSize === undefined) {
         element.dataset.originalFontSize = element.getAttribute("font-size") ?? "";
