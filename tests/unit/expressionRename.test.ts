@@ -32,7 +32,7 @@ describe("variable reference renaming", () => {
     const project = createDefaultProject("cm");
     project.variables.push({ id: "v1", name: "W", expression: "10" });
     project.variables.push({ id: "v2", name: "H", expression: "W * 2" });
-    project.sheet.instances = [];
+    project.sheets[0].instances = [];
     const piece = project.pieces[0];
     piece.points.push(
       { id: "p1", name: "1", x: "0", y: "0" },

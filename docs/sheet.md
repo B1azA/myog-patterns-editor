@@ -6,6 +6,36 @@ overlaps and produces print-ready output and exports.
 ![Sheet tab with two instances](assets/guide-sheet.jpg){ .doc-shot }
 <p class="doc-caption">Sheet tab: instance list and exact coordinates on the left, sheet preview in the middle, stats, appearance, printing and export on the right.</p>
 
+## Sheets
+
+A project can contain several independent **sheets** – useful when a larger
+project puts panels, pockets and straps on separate pages. The left panel lists
+all sheets with their size mode and instance count.
+
+- **+ Sheet** creates another sheet (inheriting the active sheet’s size,
+  appearance and print settings) and makes it active.
+- **Duplicate** copies the active sheet including its placed instances.
+- **Remove** deletes the active sheet; the last remaining sheet cannot be removed.
+- Click a sheet in the list to switch to it. Each sheet keeps its own title,
+  size, settings, print options and instances.
+- Rename the active sheet in **Sheet appearance → Title** or in the size/settings
+  panels; the title is also printed in the footer.
+
+## Sheet size
+
+Open **Sheet size** in the right panel:
+
+- **Automatic (fit content)** grows the sheet around the placed instances.
+  Negative X/Y coordinates grow the sheet left/up.
+- **Fixed size** keeps the sheet at a chosen paper format or custom dimensions.
+  Choose a preset (`A0`–`A6`, `Letter`, `Legal`, `Tabloid`, `Ledger`,
+  `Executive`), orientation, or edit **Width / Height** directly in the project
+  base unit (editing a dimension switches the preset to `Custom`).
+- On a fixed sheet the origin `(0, 0)` is the top-left corner of the paper;
+  `X`/`Y` place the piece from that corner. If a piece extends past the sheet
+  edge, only the visible part is drawn in the preview and exports, and a
+  non-blocking warning reports the clipped piece.
+
 ## Instances
 
 - **+ First piece** adds an instance of the first piece definition.
@@ -14,7 +44,8 @@ overlaps and produces print-ready output and exports.
 - Click the `✕` button on an instance card to remove it.
 - Select an instance card to edit it:
   - **X / Y** – position in project units relative to the logical sheet origin
-    (negative values are allowed and grow the sheet left/up);
+    (on automatic sheets negative values grow the sheet left/up; on fixed sheets
+    they are measured from the top-left paper corner and overflow is clipped);
   - **Rotation** – degrees clockwise;
   - **Mirror → horizontal** – mirrors the piece about its bounding-box centre;
   - preset buttons **0° / 90° / 180° / 270°**.
@@ -37,8 +68,8 @@ instances, material area, sheet area and utilization for the current layout.
 
 | Field | Effect |
 | --- | --- |
-| **Title** | Title printed in the sheet footer and used for identification. |
-| **Margin / Gap** | Empty border around the content and spacing before the footer/calibration block. |
+| **Title** | Title shown in the sheet list and printed in the sheet footer. |
+| **Margin / Gap** | Empty border (automatic sheets) and spacing before the footer/calibration block; fixed sheets anchor the footer at the bottom margin. |
 | **edge labels** | Draws editable edge letters (`A`, `B`, …) along the stitch line and includes them in the length table. |
 | **length table** | Prints stitch lengths, allowances and connection types below each piece. |
 | **notches** | Shows notch marks on the sheet preview/exports. |

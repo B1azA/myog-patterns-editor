@@ -1932,15 +1932,65 @@ def _sheet_piece_result(ctx: _ProjectEvaluator, project: dict, piece: dict):
     return result
 
 
-def _build_sheet(project: dict):
-    """Return (sheet, added, errors, warnings, global_scope) built under the base unit."""
+def _project_sheet_defs(project: dict) -> list[dict]:
+    sheets = project.get("sheets")
+    if isinstance(sheets, list) and sheets:
+        return [item for item in sheets if isinstance(item, dict)]
+    legacy = project.get("sheet")
+    if isinstance(legacy, dict):
+        return [legacy]
+    return []
+
+
+def _select_sheet_def(project: dict, sheet_id: str | None) -> dict:
+    sheets = _project_sheet_defs(project)
+    if not sheets:
+        raise EditorError("Project has no sheets", path="sheets", code="validation")
+    if sheet_id:
+        for item in sheets:
+            if item.get("id") == sheet_id:
+                return item
+        raise EditorError(f"Sheet {sheet_id!r} not found", path="sheet", code="reference")
+    return sheets[0]
+
+
+def _build_sheet(project: dict, sheet_id: str | None = None):
+    """Return (sheet, added, errors, warnings, global_scope, pieces_by_id, sheet_def, fixed)."""
     mp.set_units(project["unit"])
     global_scope = _evaluate_variables(project.get("variables", []), scope_name="variables")
     pieces_by_id = {piece["id"]: piece for piece in project.get("pieces", [])}
     ctx = _ProjectEvaluator(project, global_scope)
-    sheet_def = project["sheet"]
+    sheet_def = _select_sheet_def(project, sheet_id)
     cfg = sheet_def["settings"]
+    size_cfg = sheet_def.get("size") or {}
+    fixed = size_cfg.get("mode") == "fixed"
+    fixed_width = None
+    fixed_height = None
+    if fixed:
+        try:
+            fixed_width = float(size_cfg.get("width"))
+            fixed_height = float(size_cfg.get("height"))
+        except (TypeError, ValueError):
+            raise EditorError(
+                "Fixed sheet width and height must be positive numbers",
+                path="sheet.size",
+                code="validation",
+            ) from None
+        if not (math.isfinite(fixed_width) and fixed_width > 0.0):
+            raise EditorError(
+                "Sheet width must be a positive number",
+                path="sheet.size.width",
+                code="validation",
+            )
+        if not (math.isfinite(fixed_height) and fixed_height > 0.0):
+            raise EditorError(
+                "Sheet height must be a positive number",
+                path="sheet.size.height",
+                code="validation",
+            )
     sheet = mp.Sheet(
+        width=fixed_width,
+        height=fixed_height,
         margin=cfg["margin"],
         gap=cfg["gap"],
         title=sheet_def.get("title") or None,
@@ -1964,7 +2014,6 @@ def _build_sheet(project: dict):
     errors = []
     warnings = []
     added = []
-    cache = {}
     for instance in sheet_def.get("instances", []):
         ipath = f"sheet.instances.{instance['id']}"
         piece = pieces_by_id.get(instance["pieceId"])
@@ -2006,17 +2055,21 @@ def _build_sheet(project: dict):
         for warning in result.warnings:
             warnings.append(f"{placed_result.label}: {warning}")
     mp.set_units(project["unit"])
-    return sheet, added, errors, warnings, global_scope, pieces_by_id
+    return sheet, added, errors, warnings, global_scope, pieces_by_id, sheet_def, fixed
 
 
 def evaluate_sheet(payload: dict) -> dict:
     project = payload["project"]
+    sheet_id = payload.get("sheetId")
     mp.set_units(project["unit"])
     try:
-        sheet, added, errors, warnings, _global, _pieces = _build_sheet(project)
+        sheet, added, errors, warnings, _global, _pieces, _sheet_def, fixed = _build_sheet(
+            project, sheet_id
+        )
     except EditorError as exc:
         return {
             "empty": True,
+            "sizeMode": "auto",
             "svg": None,
             "widthMm": 0.0,
             "heightMm": 0.0,
@@ -2034,9 +2087,36 @@ def evaluate_sheet(payload: dict) -> dict:
         }
     margin_mm = float(sheet.margin)
     gap_mm = float(sheet.gap)
+    size_mode = "fixed" if fixed else "auto"
+    display = project["displayUnit"]
     if not added:
+        if fixed:
+            mp.set_units(display)
+            _placed, sheet_w, sheet_h, content_w, content_h = sheet._layout()
+            svg = sheet.to_svg()
+            mp.set_units(project["unit"])
+            sheet_area = float(sheet_w) * float(sheet_h)
+            return {
+                "empty": True,
+                "sizeMode": size_mode,
+                "svg": svg,
+                "widthMm": float(sheet_w),
+                "heightMm": float(sheet_h),
+                "contentWidthMm": float(content_w),
+                "contentHeightMm": float(content_h),
+                "contentOriginMm": [0.0, 0.0],
+                "marginMm": margin_mm,
+                "gapMm": gap_mm,
+                "placements": [],
+                "errors": errors,
+                "warnings": warnings,
+                "materialAreaMm2": 0.0,
+                "sheetAreaMm2": sheet_area,
+                "utilization": 0.0,
+            }
         return {
             "empty": True,
+            "sizeMode": size_mode,
             "svg": None,
             "widthMm": 0.0,
             "heightMm": 0.0,
@@ -2052,14 +2132,17 @@ def evaluate_sheet(payload: dict) -> dict:
             "sheetAreaMm2": 0.0,
             "utilization": 0.0,
         }
-    display = project["displayUnit"]
     mp.set_units(display)
     placed, sheet_w, sheet_h, content_w, content_h = sheet._layout()
     svg = sheet.to_svg()
     mp.set_units(project["unit"])
     first_low = placed[0].low + placed[0].shift
-    content_origin_x = float(first_low[0]) - float(mp.to_mm(float(added[0]["x"])))
-    content_origin_y = float(first_low[1]) - float(mp.to_mm(float(added[0]["y"])))
+    if fixed:
+        content_origin_x = 0.0
+        content_origin_y = 0.0
+    else:
+        content_origin_x = float(first_low[0]) - float(mp.to_mm(float(added[0]["x"])))
+        content_origin_y = float(first_low[1]) - float(mp.to_mm(float(added[0]["y"])))
     placements = []
     material_area = 0.0
     for item, instance in zip(placed, added):
@@ -2079,9 +2162,20 @@ def evaluate_sheet(payload: dict) -> dict:
                 "boundsPointsMm": _local_bounds_points_mm(item.result, item.result.bounds[0]),
             }
         )
+        if fixed:
+            if (
+                float(low[0]) < -1e-6
+                or float(low[1]) < -1e-6
+                or float(high[0]) > float(sheet_w) + 1e-6
+                or float(high[1]) > float(sheet_h) + 1e-6
+            ):
+                warnings.append(
+                    f"{instance['label']}: extends outside the fixed sheet and is clipped"
+                )
     sheet_area = float(sheet_w) * float(sheet_h)
     return {
         "empty": False,
+        "sizeMode": size_mode,
         "svg": svg,
         "widthMm": float(sheet_w),
         "heightMm": float(sheet_h),
@@ -2325,17 +2419,18 @@ def auto_layout_roll(payload: dict) -> dict:
 
 def _sheet_for_export(payload: dict):
     project = payload["project"]
+    sheet_id = payload.get("sheetId")
     mp.set_units(project["unit"])
-    sheet, added, errors, warnings, _global, _pieces = _build_sheet(project)
+    sheet, added, errors, warnings, _global, _pieces, sheet_def, _fixed = _build_sheet(project, sheet_id)
     if errors:
         raise EditorError(errors[0]["message"], path=errors[0].get("path"), code=errors[0].get("code", "error"))
     if not added:
         raise EditorError("Sheet has no pieces to export", path="sheet", code="validation")
-    return project, sheet
+    return project, sheet, sheet_def
 
 
 def export_sheet_svg(payload: dict) -> str:
-    project, sheet = _sheet_for_export(payload)
+    project, sheet, _sheet_def = _sheet_for_export(payload)
     mp.set_units(project["displayUnit"])
     try:
         return sheet.to_svg()
@@ -2344,7 +2439,7 @@ def export_sheet_svg(payload: dict) -> str:
 
 
 def export_sheet_dxf(payload: dict) -> str:
-    project, sheet = _sheet_for_export(payload)
+    project, sheet, _sheet_def = _sheet_for_export(payload)
     mp.set_units(project["displayUnit"])
     try:
         return sheet.to_dxf(include_text=True)
@@ -2353,8 +2448,8 @@ def export_sheet_dxf(payload: dict) -> str:
 
 
 def export_sheet_tiled(payload: dict) -> list[dict]:
-    project, sheet = _sheet_for_export(payload)
-    print_cfg = project["sheet"]["print"]
+    project, sheet, sheet_def = _sheet_for_export(payload)
+    print_cfg = sheet_def["print"]
     mp.set_units(project["unit"])
     overlap_mm = float(mp.to_mm(float(print_cfg["overlap"])))
     margin_mm = float(mp.to_mm(float(print_cfg["printableMargin"])))
@@ -2386,7 +2481,7 @@ def export_sheet_tiled(payload: dict) -> list[dict]:
 
 
 def export_sheet_overview(payload: dict, kind: str) -> str:
-    project, sheet = _sheet_for_export(payload)
+    project, sheet, _sheet_def = _sheet_for_export(payload)
     mp.set_units(project["displayUnit"])
     try:
         overview = sheet.overview(use_quantity=True)

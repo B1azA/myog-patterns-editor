@@ -7,16 +7,19 @@
   import { buildScreenGrid, clampValue } from "../canvas/grid";
   import { buildRotationGhostShape } from "../canvas/shape";
   import { formatArea, formatLength, formatPercent, roundClean, unitFactor } from "../units";
+  import { SHEET_PRESETS, presetDimensions, sheetSizeLabel } from "../sheetSize";
   import type {
     EvalError,
     PrintSettings,
     SheetEval,
     SheetPlacementEval,
     SheetSettings,
+    SheetSize,
+    SheetState,
     TiledPageEval,
   } from "../project/types";
 
-  const PAPER_SIZES = ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "Letter", "Legal", "Tabloid", "Ledger", "Executive"];
+  const PAPER_SIZES = SHEET_PRESETS;
   const DEFAULT_SHEET_ZOOM = 2.4; // px per millimetre on an empty sheet
   const SHEET_MIN_ZOOM = 0.02;
   const SHEET_MAX_ZOOM = 60;
@@ -55,6 +58,7 @@
   let guides = $state<{ x: number | null; y: number | null }>({ x: null, y: null });
   let needsFit = true;
   let fitOnNextEval = false;
+  let viewedSheetId: string | null = null;
   let nudgeTimer: ReturnType<typeof setTimeout> | null = null;
 
   let ghost = $state<{
@@ -103,7 +107,8 @@
     centerScreenY: number;
   } | null>(null);
 
-  const sheet = $derived(app.project.sheet);
+  const sheets = $derived(app.project.sheets);
+  const sheet = $derived(app.activeSheet);
   const instances = $derived(sheet.instances);
   const selectedInstance = $derived(instances.find((item) => item.id === app.ui.selectedInstanceId) ?? null);
   const selectedPlacement = $derived(evalData?.placements.find((item) => item.instanceId === app.ui.selectedInstanceId) ?? null);
@@ -256,6 +261,22 @@
     }
   });
 
+  $effect(() => {
+    const selected = app.ui.selectedSheetId;
+    if (selected === viewedSheetId) return;
+    viewedSheetId = selected;
+    evalData = null;
+    evalFailure = null;
+    lastValidSvg = null;
+    lastValidInfo = null;
+    ghost = null;
+    drag = null;
+    panning = null;
+    guides = { x: null, y: null };
+    needsFit = true;
+    fitOnNextEval = false;
+  });
+
   // --------------------------------------------------------- evaluation ----
 
   function scheduleEvaluation(): void {
@@ -268,10 +289,11 @@
     const requestRevision = app.revision;
     const seq = ++evalSeq;
     const snapshot = app.snapshot();
+    const sheetId = app.ui.selectedSheetId ?? app.activeSheet?.id ?? null;
     evalTimer = setTimeout(async () => {
       evalTimer = null;
       try {
-        const result = await engine.call<SheetEval>("evaluateSheet", { project: snapshot });
+        const result = await engine.call<SheetEval>("evaluateSheet", { project: snapshot, sheetId });
         if (seq !== evalSeq) return;
         evalFailure = null;
         evalData = result;
@@ -297,7 +319,9 @@
     const ready = app.engineReady;
     const tab = app.ui.activeTab;
     const revision = app.revision;
+    const sheetId = app.ui.selectedSheetId;
     void revision;
+    void sheetId;
     if (ready && tab === "sheet") {
       scheduleEvaluation();
     } else if (tab !== "sheet") {
@@ -309,22 +333,37 @@
 
   // ------------------------------------------------------------ mutations --
 
+  function editActiveSheet(
+    mutator: (sheet: SheetState) => void,
+    options: { coalesce?: string; history?: boolean } = {},
+  ): void {
+    const sheetId = app.ui.selectedSheetId;
+    app.edit((draft) => {
+      const target = draft.sheets.find((item) => item.id === sheetId) ?? draft.sheets[0];
+      if (target) mutator(target);
+    }, options);
+  }
+
+  function nextInstanceY(): number {
+    const placements = evalData?.placements ?? [];
+    if (placements.length === 0 || !evalData) return 0;
+    const maxBottom = Math.max(...placements.map((item) => item.highMm[1]));
+    if (sheet.size.mode === "fixed") {
+      return Math.max(0, maxBottom / baseFactor + gridStep * 2);
+    }
+    return Math.max(0, (maxBottom - evalData.marginMm) / baseFactor + gridStep * 2);
+  }
+
   function addInstance(): void {
     const piece = app.project.pieces[0];
     if (!piece) {
       app.notify("Create a piece in the Piece editor first.", "error");
       return;
     }
-    const placements = evalData?.placements ?? [];
-    let y = 0;
-    if (placements.length > 0 && evalData) {
-      const maxBottom = Math.max(...placements.map((item) => item.highMm[1]));
-      y = Math.max(0, (maxBottom - evalData.marginMm) / baseFactor + gridStep * 2);
-    }
-    const instance = mut.createSheetInstance(piece.id, 0, roundClean(y, 4));
+    const instance = mut.createSheetInstance(piece.id, 0, roundClean(nextInstanceY(), 4));
     fitOnNextEval = true;
-    app.edit((draft) => {
-      draft.sheet.instances.push(instance);
+    editActiveSheet((target) => {
+      target.instances.push(instance);
     });
     app.selectInstance(instance.id);
     app.notify(`Added “${piece.label || piece.name}” to the sheet.`, "success");
@@ -332,16 +371,10 @@
 
   function addInstanceOf(pieceId: string): void {
     if (!pieceId) return;
-    const placements = evalData?.placements ?? [];
-    let y = 0;
-    if (placements.length > 0 && evalData) {
-      const maxBottom = Math.max(...placements.map((item) => item.highMm[1]));
-      y = Math.max(0, (maxBottom - evalData.marginMm) / baseFactor + gridStep * 2);
-    }
-    const instance = mut.createSheetInstance(pieceId, 0, roundClean(y, 4));
+    const instance = mut.createSheetInstance(pieceId, 0, roundClean(nextInstanceY(), 4));
     fitOnNextEval = true;
-    app.edit((draft) => {
-      draft.sheet.instances.push(instance);
+    editActiveSheet((target) => {
+      target.instances.push(instance);
     });
     app.selectInstance(instance.id);
   }
@@ -353,28 +386,28 @@
     copy.x = roundClean(copy.x + gridStep * 2, 4);
     copy.y = roundClean(copy.y + gridStep * 2, 4);
     fitOnNextEval = true;
-    app.edit((draft) => {
-      draft.sheet.instances.push(copy);
+    editActiveSheet((target) => {
+      target.instances.push(copy);
     });
     app.selectInstance(copy.id);
   }
 
   function removeInstance(id: string | undefined = app.ui.selectedInstanceId ?? undefined): void {
     if (!id) return;
-    const list = app.project.sheet.instances;
+    const list = sheet.instances;
     const index = list.findIndex((item) => item.id === id);
-    app.edit((draft) => {
-      draft.sheet.instances = draft.sheet.instances.filter((item) => item.id !== id);
+    editActiveSheet((target) => {
+      target.instances = target.instances.filter((item) => item.id !== id);
     });
     if (ghost?.instanceId === id) ghost = null;
-    const remaining = app.project.sheet.instances;
+    const remaining = app.activeSheet.instances;
     app.selectInstance(remaining[Math.min(index, remaining.length - 1)]?.id ?? null);
   }
 
   function patchInstance(id: string, patch: Record<string, unknown>, key: string): void {
-    app.edit(
-      (draft) => {
-        const instance = draft.sheet.instances.find((item) => item.id === id);
+    editActiveSheet(
+      (target) => {
+        const instance = target.instances.find((item) => item.id === id);
         if (instance) Object.assign(instance, patch);
       },
       { coalesce: `instance:${id}:${key}` },
@@ -416,30 +449,115 @@
   }
 
   function patchSheetTitle(value: string): void {
-    app.edit(
-      (draft) => {
-        draft.sheet.title = value;
+    editActiveSheet(
+      (target) => {
+        target.title = value;
       },
       { coalesce: "sheet-title" },
     );
   }
 
   function patchSheetSettings(patch: Partial<SheetSettings>, key: string, raw = false): void {
-    app.edit(
-      (draft) => {
-        Object.assign(draft.sheet.settings, patch);
+    editActiveSheet(
+      (target) => {
+        Object.assign(target.settings, patch);
       },
       raw ? {} : { coalesce: `sheet-setting:${key}` },
     );
   }
 
   function patchPrint(patch: Partial<PrintSettings>, key: string, raw = false): void {
-    app.edit(
-      (draft) => {
-        Object.assign(draft.sheet.print, patch);
+    editActiveSheet(
+      (target) => {
+        Object.assign(target.print, patch);
       },
       raw ? {} : { coalesce: `sheet-print:${key}` },
     );
+  }
+
+  function addSheet(): void {
+    const active = app.activeSheet;
+    const created = mut.createSheet(app.project.unit, app.project.sheets.length + 1);
+    created.title = mut.uniqueSheetTitle(app.project);
+    created.size = structuredClone($state.snapshot(active.size));
+    created.settings = structuredClone($state.snapshot(active.settings));
+    created.print = structuredClone($state.snapshot(active.print));
+    app.edit((draft) => {
+      draft.sheets.push(created);
+    });
+    app.selectSheet(created.id);
+    app.notify(`Added sheet “${created.title}”.`, "success");
+  }
+
+  function duplicateSheet(): void {
+    const copy = mut.duplicateSheetDefinition($state.snapshot(app.activeSheet), app.project);
+    app.edit((draft) => {
+      draft.sheets.push(copy);
+    });
+    app.selectSheet(copy.id);
+    app.notify(`Duplicated sheet as “${copy.title}”.`, "success");
+  }
+
+  function removeSheet(): void {
+    if (app.project.sheets.length <= 1) return;
+    const list = app.project.sheets;
+    const index = list.findIndex((item) => item.id === app.activeSheet.id);
+    const fallback = list[index + 1] ?? list[index - 1] ?? null;
+    const removedTitle = app.activeSheet.title;
+    app.edit((draft) => {
+      draft.sheets = draft.sheets.filter((item) => item.id !== app.activeSheet.id);
+    });
+    app.selectSheet(fallback?.id ?? null);
+    app.notify(`Removed sheet “${removedTitle}”. Undo restores it.`, "info");
+  }
+
+  function patchSheetSize(patch: Partial<SheetSize>, key: string, raw = false): void {
+    editActiveSheet(
+      (target) => {
+        Object.assign(target.size, patch);
+      },
+      raw ? {} : { coalesce: `sheet-size:${key}` },
+    );
+  }
+
+  function setSheetSizeMode(mode: SheetSize["mode"]): void {
+    patchSheetSize({ mode }, "mode", true);
+    fitOnNextEval = true;
+  }
+
+  function setSheetPreset(preset: string): void {
+    if (preset === "custom") {
+      patchSheetSize({ preset }, "preset", true);
+      return;
+    }
+    const dims = presetDimensions(preset, sheet.size.orientation, app.project.unit);
+    if (!dims) return;
+    patchSheetSize({ preset, width: dims.width, height: dims.height }, "preset", true);
+    fitOnNextEval = true;
+  }
+
+  function setSheetOrientation(orientation: SheetSize["orientation"]): void {
+    const current = sheet.size;
+    let width = current.width;
+    let height = current.height;
+    if (current.preset !== "custom") {
+      const dims = presetDimensions(current.preset, orientation, app.project.unit);
+      if (dims) {
+        width = dims.width;
+        height = dims.height;
+      }
+    } else {
+      width = current.height;
+      height = current.width;
+    }
+    patchSheetSize({ orientation, width, height }, "orientation", true);
+    fitOnNextEval = true;
+  }
+
+  function setSheetDimension(field: "width" | "height", value: string): void {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    patchSheetSize({ [field]: roundClean(parsed, 6), preset: "custom" }, field);
   }
 
   function setSettingsNumber(field: "margin" | "gap" | "notchOverhang", value: string): void {
@@ -591,9 +709,9 @@
     const yBase = roundClean(current.y / baseFactor, 6);
     const rotation = roundClean(current.rotation, 4);
     immediateEvalNext = true;
-    app.edit(
-      (draft) => {
-        const instance = draft.sheet.instances.find((item) => item.id === current.instanceId);
+    editActiveSheet(
+      (target) => {
+        const instance = target.instances.find((item) => item.id === current.instanceId);
         if (instance) {
           instance.x = xBase;
           instance.y = yBase;
@@ -1046,7 +1164,7 @@
     const op = kind === "svg" ? "sheetSvg" : kind === "dxf" ? "sheetDxf" : kind === "csv" ? "sheetOverviewCsv" : "sheetOverviewJson";
     exporting = kind;
     try {
-      const content = await engine.call<string>(op, { project });
+      const content = await engine.call<string>(op, { project, sheetId: app.ui.selectedSheetId });
       if (kind === "svg") app.downloadText(`${safeBase()}_sheet.svg`, content, "image/svg+xml");
       else if (kind === "dxf") app.downloadText(`${safeBase()}_sheet.dxf`, content, "application/dxf");
       else if (kind === "csv") app.downloadText(`${safeBase()}_overview.csv`, content, "text/csv");
@@ -1074,7 +1192,10 @@
     if (!engine || !canExport || tiledBusy) return;
     tiledBusy = true;
     try {
-      const pages = await engine.call<TiledPageEval[]>("sheetTiled", { project: app.snapshot() });
+      const pages = await engine.call<TiledPageEval[]>("sheetTiled", {
+        project: app.snapshot(),
+        sheetId: app.ui.selectedSheetId,
+      });
       if (pages.length === 0) {
         app.notify("No tiled pages were produced.", "error");
         return;
@@ -1107,6 +1228,39 @@
       </div>
     </div>
     <div class="panel-scroll">
+      <div class="row mb" style="justify-content:space-between">
+        <div class="row">
+          <h3>Sheets</h3>
+          <span class="badge">{sheets.length}</span>
+        </div>
+      </div>
+      <div class="row wrap mb">
+        <button class="btn small" onclick={addSheet} title="Add a new sheet">+ Sheet</button>
+        <button class="btn small" onclick={duplicateSheet} title="Duplicate the active sheet">Duplicate</button>
+        <button class="btn small danger" onclick={removeSheet} disabled={sheets.length <= 1} title="Remove the active sheet">Remove</button>
+      </div>
+      <div class="mb">
+        {#each sheets as item, index (item.id)}
+          <div class="sheet-item">
+            <button
+              class="piece-item"
+              class:active={item.id === sheet.id}
+              onclick={() => app.selectSheet(item.id)}
+              title={`Show sheet “${item.title || `Sheet ${index + 1}`}”`}
+            >
+              <span class="name">
+                {item.title || `Sheet ${index + 1}`}
+                <span class="sub">{sheetSizeLabel(item.size, baseUnit)} · {item.instances.length} piece{item.instances.length === 1 ? "" : "s"}</span>
+              </span>
+            </button>
+          </div>
+        {/each}
+      </div>
+      <div class="divider"></div>
+      <div class="row mb" style="justify-content:space-between">
+        <h3>Instances on this sheet</h3>
+        <span class="badge">{instances.length}</span>
+      </div>
       <div class="row mb">
         <select
           aria-label="Add piece instance"
@@ -1428,10 +1582,93 @@
             <dt>Utilization</dt>
             <dd>{formatPercent(evalData.utilization, 1)}</dd>
           </dl>
+        {:else if evalData && evalData.sizeMode === "fixed" && evalData.widthMm > 0}
+          <dl class="kv">
+            <dt>Sheet size</dt>
+            <dd>{formatLength(evalData.widthMm, displayUnit, 2)} × {formatLength(evalData.heightMm, displayUnit, 2)}</dd>
+            <dt>Instances</dt>
+            <dd>0</dd>
+          </dl>
         {:else}
           <div class="muted small">No placed pieces yet.</div>
         {/if}
       </div>
+
+      <details class="section" open>
+        <summary><span class="summary-title">Sheet size</span></summary>
+        <div class="section-body">
+          <div class="field">
+            <label for="sheet-size-mode" data-hint={HINTS.sheetSizeMode}>Size mode</label>
+            <select
+              id="sheet-size-mode"
+              value={sheet.size.mode}
+              onchange={(event) => setSheetSizeMode(event.currentTarget.value as SheetSize["mode"])}
+            >
+              <option value="auto">Automatic (fit content)</option>
+              <option value="fixed">Fixed size</option>
+            </select>
+          </div>
+          {#if sheet.size.mode === "fixed"}
+            <div class="grid2 mt">
+              <div class="field">
+                <label for="sheet-preset" data-hint={HINTS.sheetPreset}>Preset</label>
+                <select
+                  id="sheet-preset"
+                  value={sheet.size.preset}
+                  onchange={(event) => setSheetPreset(event.currentTarget.value)}
+                >
+                  {#each PAPER_SIZES as paper (paper)}
+                    <option value={paper}>{paper}</option>
+                  {/each}
+                  <option value="custom">Custom…</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="sheet-orientation" data-hint={HINTS.sheetOrientation}>Orientation</label>
+                <select
+                  id="sheet-orientation"
+                  value={sheet.size.orientation}
+                  onchange={(event) => setSheetOrientation(event.currentTarget.value as SheetSize["orientation"])}
+                >
+                  <option value="portrait">portrait</option>
+                  <option value="landscape">landscape</option>
+                </select>
+              </div>
+            </div>
+            <div class="grid2 mt">
+              <div class="field">
+                <label for="sheet-width">Width ({baseUnit})</label>
+                <input
+                  id="sheet-width"
+                  class="mono"
+                  type="number"
+                  min="0.01"
+                  step="0.1"
+                  data-step="0.1"
+                  value={sheet.size.width}
+                  oninput={(event) => setSheetDimension("width", event.currentTarget.value)}
+                />
+              </div>
+              <div class="field">
+                <label for="sheet-height">Height ({baseUnit})</label>
+                <input
+                  id="sheet-height"
+                  class="mono"
+                  type="number"
+                  min="0.01"
+                  step="0.1"
+                  data-step="0.1"
+                  value={sheet.size.height}
+                  oninput={(event) => setSheetDimension("height", event.currentTarget.value)}
+                />
+              </div>
+            </div>
+            <div class="muted tiny mt">The sheet keeps this exact size. Pieces extending past the edge are clipped in the preview and exports.</div>
+          {:else}
+            <div class="muted tiny mt">Automatic sheet grows around the placed pieces using the margins below.</div>
+          {/if}
+        </div>
+      </details>
 
       <details class="section" open>
         <summary><span class="summary-title">Sheet appearance</span></summary>

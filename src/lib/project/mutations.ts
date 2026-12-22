@@ -1,5 +1,5 @@
-import { createPiece, createRoll, newId } from "./schema";
-export { createPiece, createRoll };
+import { createPiece, createRoll, createSheet, newId } from "./schema";
+export { createPiece, createRoll, createSheet };
 import { mmToUnitExpression } from "../units";
 import type {
   AnnotationDef,
@@ -16,6 +16,7 @@ import type {
   Project,
   RollPlacement,
   SeamCheck,
+  SheetState,
   Unit,
   VariableDef,
 } from "./types";
@@ -240,7 +241,9 @@ export function duplicatePieceDefinition(piece: PieceDef, project: Project): Pie
 /** Remove a piece definition and clean every project-level reference to it. */
 export function deletePieceFromProject(project: Project, pieceId: string): void {
   project.pieces = project.pieces.filter((piece) => piece.id !== pieceId);
-  project.sheet.instances = project.sheet.instances.filter((instance) => instance.pieceId !== pieceId);
+  for (const sheet of project.sheets) {
+    sheet.instances = sheet.instances.filter((instance) => instance.pieceId !== pieceId);
+  }
   for (const roll of project.rolls) {
     roll.placements = roll.placements.filter((placement) => placement.pieceId !== pieceId);
     if (roll.includePieceIds !== null) {
@@ -255,8 +258,32 @@ export function deletePieceFromProject(project: Project, pieceId: string): void 
   }
 }
 
-export function createSheetInstance(pieceId: string, x: number, y: number): Project["sheet"]["instances"][number] {
+export function createSheetInstance(pieceId: string, x: number, y: number): Project["sheets"][number]["instances"][number] {
   return { id: newId("si"), pieceId, x, y, rotation: 0, mirror: false };
+}
+
+export function uniqueSheetTitle(project: Project, base = "Sheet"): string {
+  const used = new Set(project.sheets.map((sheet) => sheet.title));
+  let index = 2;
+  while (used.has(`${base} ${index}`)) index += 1;
+  return `${base} ${index}`;
+}
+
+export function duplicateSheetDefinition(sheet: SheetState, project: Project): SheetState {
+  const copy = structuredClone(sheet);
+  copy.id = newId("sheet");
+  copy.title = `${sheet.title || "Sheet"} copy`;
+  const used = new Set(project.sheets.map((item) => item.title));
+  let suffix = 2;
+  while (used.has(copy.title)) {
+    copy.title = `${sheet.title || "Sheet"} copy ${suffix}`;
+    suffix += 1;
+  }
+  copy.instances = copy.instances.map((instance) => ({
+    ...instance,
+    id: newId("si"),
+  }));
+  return copy;
 }
 
 export function createPlacement(pieceId: string, x: number, y: number): RollPlacement {

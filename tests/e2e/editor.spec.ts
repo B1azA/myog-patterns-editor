@@ -1911,7 +1911,9 @@ test("project files: save, new, load, validation errors and autosave restore", a
   expect(saved.pieces[0].label).toBe("Saved panel");
   expect(saved.pieces[0].connections).toHaveLength(4);
   expect(saved.pieces[0].annotations[0].text).toBe("Saved note");
-  expect(saved.sheet.settings.margin).toBe(1.5);
+  expect(saved.sheets).toHaveLength(1);
+  expect(saved.sheets[0].settings.margin).toBe(1.5);
+  expect(saved.sheets[0].size.mode).toBe("auto");
 
   // New project.
   await page.getByRole("button", { name: "New", exact: true }).click();
@@ -1943,7 +1945,7 @@ test("project files: save, new, load, validation errors and autosave restore", a
 
   // Missing references are rejected with a path.
   const badProject = JSON.parse(savedFiles[0].text);
-  badProject.sheet.instances = [{ id: "s", pieceId: "missing", x: 0, y: 0, rotation: 0, mirror: false }];
+  badProject.sheets[0].instances = [{ id: "s", pieceId: "missing", x: 0, y: 0, rotation: 0, mirror: false }];
   await page.locator('input[type="file"]').setInputFiles({
     name: "broken.myogproj",
     mimeType: "application/json",
@@ -2439,6 +2441,94 @@ test("sheet: manual placement, overlap warning, rotation, exports and tiled prin
   await page.emulateMedia({ media: "screen" });
   await page.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
   await expect(page.locator(".modal")).toHaveCount(0);
+});
+
+test("multiple sheets, fixed sheet sizes and clipped overflow", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  const points = section(page, "Points");
+  const xInputs = points.locator('input[aria-label="Point x expression"]');
+  const yInputs = points.locator('input[aria-label="Point y expression"]');
+  const xs = ["0", "8", "8", "0"];
+  const ys = ["0", "0", "6", "6"];
+  for (let index = 0; index < 4; index += 1) {
+    await xInputs.nth(index).fill(xs[index]);
+    await yInputs.nth(index).fill(ys[index]);
+  }
+  await expect(pieceBadge(page)).toHaveText("valid");
+
+  await page.getByRole("button", { name: /^Sheet/ }).click();
+  await page.getByRole("button", { name: "+ First piece" }).click();
+  const leftPanel = page.locator("aside.panel").first();
+  await expect(leftPanel.locator(".sheet-item")).toHaveCount(1);
+  await expect(leftPanel.locator(".card")).toHaveCount(1);
+
+  // Fixed paper presets, orientation and custom dimensions.
+  const sizeSection = section(page, "Sheet size");
+  await sizeSection.locator("#sheet-size-mode").selectOption("fixed");
+  await expect(sizeSection.locator("#sheet-preset")).toHaveValue("A4");
+  await expect(sizeSection.locator("#sheet-width")).toHaveValue("21");
+  await expect(sizeSection.locator("#sheet-height")).toHaveValue("29.7");
+  await sizeSection.locator("#sheet-preset").selectOption("Letter");
+  await expect(sizeSection.locator("#sheet-width")).toHaveValue("21.59");
+  await sizeSection.locator("#sheet-orientation").selectOption("landscape");
+  await expect(sizeSection.locator("#sheet-width")).toHaveValue("27.94");
+  await expect(sizeSection.locator("#sheet-height")).toHaveValue("21.59");
+
+  // A fixed 4 x 4 cm sheet clips the 8 x 6 cm piece at (0, 0).
+  await sizeSection.locator("#sheet-width").fill("4");
+  await sizeSection.locator("#sheet-height").fill("4");
+  await expect(sizeSection.locator("#sheet-preset")).toHaveValue("custom");
+  await expect(page.locator(".kv").first()).toContainText("4.00 cm × 4.00 cm");
+  await expect(page.locator(".warning-box")).toContainText("extends outside the fixed sheet and is clipped");
+  const previewSvg = page.locator(".svg-preview-layer svg");
+  await expect(previewSvg).toHaveAttribute("width", "40.00mm");
+  await expect(previewSvg).toHaveAttribute("height", "40.00mm");
+  await expect(previewSvg).toHaveAttribute("viewBox", "0 0 40.00 40.00");
+  await expect(previewSvg).toHaveAttribute("overflow", "hidden");
+  await expect(previewSvg.locator(".cut")).not.toHaveCount(0);
+
+  // Add an independent second sheet.
+  const sheetButtons = leftPanel.locator(".panel-scroll");
+  await sheetButtons.getByRole("button", { name: "+ Sheet", exact: true }).click();
+  await expect(leftPanel.locator(".sheet-item")).toHaveCount(2);
+  await expect(leftPanel.locator(".sheet-item .piece-item.active")).toContainText("Sheet 2");
+  await expect(leftPanel.locator(".card")).toHaveCount(0);
+  await expect(page.locator(".stage-empty")).toContainText("The sheet is empty");
+  // The copied fixed page is rendered blank even without instances.
+  await expect(page.locator(".svg-preview-layer svg")).toHaveAttribute("width", "40.00mm");
+  await page.locator("#sheet-title").fill("Pockets");
+  await expect(leftPanel.locator(".sheet-item .piece-item.active")).toContainText("Pockets");
+
+  // Auto mode on the second sheet grows to fit and has no clipping warning.
+  await sizeSection.locator("#sheet-size-mode").selectOption("auto");
+  await page.getByRole("button", { name: "+ First piece" }).click();
+  await expect(leftPanel.locator(".card")).toHaveCount(1);
+  await expect(page.locator(".warning-box")).toHaveCount(0);
+  await expect(page.locator(".svg-preview-layer svg")).not.toHaveAttribute("width", "40.00mm");
+
+  // Sheets keep independent instances and titles.
+  await leftPanel.locator(".sheet-item .piece-item").filter({ hasText: "Pattern sheet" }).click();
+  await expect(leftPanel.locator(".card")).toHaveCount(1);
+  await expect(page.locator("#sheet-title")).toHaveValue("Pattern sheet");
+  await expect(page.locator(".warning-box")).toContainText("clipped");
+
+  // Duplicate and remove sheets.
+  await sheetButtons.getByRole("button", { name: "Duplicate", exact: true }).click();
+  await expect(leftPanel.locator(".sheet-item")).toHaveCount(3);
+  await sheetButtons.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(leftPanel.locator(".sheet-item")).toHaveCount(2);
+  await leftPanel.locator(".sheet-item .piece-item").filter({ hasText: "Pattern sheet" }).click();
+
+  // Export follows the active fixed sheet and keeps clipping.
+  const [svgDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "SVG sheet" }).click(),
+  ]);
+  const svgText = await readDownload(svgDownload);
+  expect(svgText).toContain('width="40.00mm"');
+  expect(svgText).toContain('height="40.00mm"');
+  expect(svgText).toContain('clip-path="url(#sheet-clip)"');
 });
 
 test("fabric rolls: auto layout with quantity, manual edits, warnings, errors and exports", async ({ page }) => {

@@ -9,6 +9,7 @@ import {
   type Project,
   type RollState,
   type SeamEval,
+  type SheetState,
   type Unit,
 } from "../project/types";
 
@@ -26,6 +27,7 @@ export interface Toast {
 export interface UiState {
   activeTab: ActiveTab;
   selectedPieceId: string | null;
+  selectedSheetId: string | null;
   selectedInstanceId: string | null;
   selectedRollId: string | null;
   selectedPlacementId: string | null;
@@ -47,6 +49,7 @@ class AppState {
   ui = $state<UiState>({
     activeTab: "piece",
     selectedPieceId: null,
+    selectedSheetId: null,
     selectedInstanceId: null,
     selectedRollId: null,
     selectedPlacementId: null,
@@ -105,7 +108,8 @@ class AppState {
     }
     if (!this.ui.selectedPieceId) this.ui.selectedPieceId = this.project.pieces[0]?.id ?? null;
     if (!this.ui.selectedRollId) this.ui.selectedRollId = this.project.rolls[0]?.id ?? null;
-    if (!this.ui.selectedInstanceId) this.ui.selectedInstanceId = this.project.sheet.instances[0]?.id ?? null;
+    if (!this.ui.selectedSheetId) this.ui.selectedSheetId = this.project.sheets[0]?.id ?? null;
+    if (!this.ui.selectedInstanceId) this.ui.selectedInstanceId = this.activeSheet?.instances[0]?.id ?? null;
     if (!this.ui.selectedPlacementId) this.ui.selectedPlacementId = this.project.rolls[0]?.placements[0]?.id ?? null;
     const baseUrl = new URL(import.meta.env.BASE_URL, window.location.origin).href;
     await this.startEngine(baseUrl);
@@ -251,6 +255,7 @@ class AppState {
     this.project = previous;
     this.revision += 1;
     this.coalesceKey = null;
+    this.ensureSelectionValid();
     this.markHistory();
     this.scheduleAutosave();
   }
@@ -262,8 +267,27 @@ class AppState {
     this.project = next;
     this.revision += 1;
     this.coalesceKey = null;
+    this.ensureSelectionValid();
     this.markHistory();
     this.scheduleAutosave();
+  }
+
+  private ensureSelectionValid(): void {
+    if (!this.project.pieces.some((piece) => piece.id === this.ui.selectedPieceId)) {
+      this.ui.selectedPieceId = this.project.pieces[0]?.id ?? null;
+    }
+    let sheet = this.project.sheets.find((item) => item.id === this.ui.selectedSheetId);
+    if (!sheet) {
+      sheet = this.project.sheets[0];
+      this.ui.selectedSheetId = sheet?.id ?? null;
+    }
+    if (!sheet?.instances.some((instance) => instance.id === this.ui.selectedInstanceId)) {
+      this.ui.selectedInstanceId = sheet?.instances[0]?.id ?? null;
+    }
+    if (!this.project.rolls.some((roll) => roll.id === this.ui.selectedRollId)) {
+      this.ui.selectedRollId = this.project.rolls[0]?.id ?? null;
+      this.ui.selectedPlacementId = this.project.rolls[0]?.placements[0]?.id ?? null;
+    }
   }
 
   private adoptProject(project: Project, options: { resetHistory: boolean; autosave: boolean }): void {
@@ -279,7 +303,8 @@ class AppState {
     this.seamEvals = {};
     this.globalError = null;
     this.ui.selectedPieceId = project.pieces[0]?.id ?? null;
-    this.ui.selectedInstanceId = project.sheet.instances[0]?.id ?? null;
+    this.ui.selectedSheetId = project.sheets[0]?.id ?? null;
+    this.ui.selectedInstanceId = project.sheets[0]?.instances[0]?.id ?? null;
     this.ui.selectedRollId = project.rolls[0]?.id ?? null;
     this.ui.selectedPlacementId = project.rolls[0]?.placements[0]?.id ?? null;
     this.evalSeq += 1;
@@ -453,12 +478,22 @@ class AppState {
     return this.project.pieces.find((piece) => piece.id === this.ui.selectedPieceId) ?? null;
   }
 
+  get activeSheet(): SheetState {
+    return this.project.sheets.find((sheet) => sheet.id === this.ui.selectedSheetId) ?? this.project.sheets[0];
+  }
+
   get activeRoll(): RollState | null {
     return this.project.rolls.find((roll) => roll.id === this.ui.selectedRollId) ?? null;
   }
 
   selectPiece(id: string | null): void {
     this.ui.selectedPieceId = id;
+  }
+
+  selectSheet(id: string | null): void {
+    const sheet = this.project.sheets.find((item) => item.id === id) ?? this.project.sheets[0];
+    this.ui.selectedSheetId = sheet?.id ?? null;
+    this.ui.selectedInstanceId = sheet?.instances[0]?.id ?? null;
   }
 
   selectInstance(id: string | null): void {

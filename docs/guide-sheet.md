@@ -18,11 +18,25 @@ files.
    selected piece to rotate (15° snap, hold `Shift` for free rotation), or use
    the `0° / 90° / 180° / 270°` preset buttons.
 5. Pieces snap to the grid and to edges/centres of other pieces, showing guide
-   lines while dragging. Negative X/Y are allowed; the sheet grows around the
-   logical origin.
+   lines while dragging. On an automatic sheet negative X/Y are allowed and the
+   sheet grows around the logical origin.
 
 If bounding boxes overlap, a non-blocking warning appears; the preview still
 renders.
+
+### More sheets and fixed formats
+
+- Use **+ Sheet** in the left panel to create another sheet, **Duplicate** to
+  copy the active one or **Remove** to delete it. Each sheet has its own title,
+  size, settings, print options and instances; switch sheets by clicking their
+  entry in the list.
+- In **Sheet size** choose **Fixed size** to lock the sheet to `A4`, `A0`,
+  `Letter`, another paper preset or a custom width/height in the project base
+  unit. Presets support portrait and landscape orientation.
+- On a fixed sheet, coordinates are measured from the top-left corner of the
+  paper. If a piece does not fit, the part outside the sheet is clipped in the
+  preview and exports, and the right panel shows a non-blocking overflow
+  warning.
 
 ## Appearance and statistics
 

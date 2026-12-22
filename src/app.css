@@ -1192,6 +1192,10 @@ details.section > .section-body {
   padding: 0;
 }
 
+.sheet-item {
+  min-width: 0;
+}
+
 .piece-item {
   display: flex;
   align-items: center;

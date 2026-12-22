@@ -260,8 +260,23 @@ export interface SheetInstance {
   mirror: boolean;
 }
 
+export type SheetSizeMode = "auto" | "fixed";
+export type SheetOrientation = "portrait" | "landscape";
+
+export interface SheetSize {
+  mode: SheetSizeMode;
+  /** Paper preset name ("A4", "Letter", ...) or "custom". */
+  preset: string;
+  orientation: SheetOrientation;
+  /** Fixed sheet dimensions in the project base unit (used when mode is "fixed"). */
+  width: number;
+  height: number;
+}
+
 export interface SheetState {
+  id: string;
   title: string;
+  size: SheetSize;
   settings: SheetSettings;
   print: PrintSettings;
   instances: SheetInstance[];
@@ -308,7 +323,7 @@ export interface Project {
   displayUnit: Unit;
   variables: VariableDef[];
   pieces: PieceDef[];
-  sheet: SheetState;
+  sheets: SheetState[];
   rolls: RollState[];
   seams: SeamCheck[];
 }
@@ -424,6 +439,7 @@ export interface SheetPlacementEval {
 
 export interface SheetEval {
   empty: boolean;
+  sizeMode?: "auto" | "fixed";
   svg: string | null;
   widthMm: number;
   heightMm: number;

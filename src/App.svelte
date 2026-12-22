@@ -254,8 +254,8 @@
     <button class="tab" class:active={activeTab === "piece"} onclick={() => (app.ui.activeTab = "piece")} title="Piece editor (Ctrl/Cmd+Shift+1)">
       Piece editor <span class="count">{app.project.pieces.length}</span>
     </button>
-    <button class="tab" class:active={activeTab === "sheet"} onclick={() => (app.ui.activeTab = "sheet")} title="Sheet (Ctrl/Cmd+Shift+2)">
-      Sheet <span class="count">{app.project.sheet.instances.length}</span>
+    <button class="tab" class:active={activeTab === "sheet"} onclick={() => (app.ui.activeTab = "sheet")} title="Sheets (Ctrl/Cmd+Shift+2)">
+      Sheets <span class="count">{app.project.sheets.length}</span>
     </button>
     <button class="tab" class:active={activeTab === "fabric"} onclick={() => (app.ui.activeTab = "fabric")} title="Fabric rolls (Ctrl/Cmd+Shift+3)">
       Fabric rolls <span class="count">{app.project.rolls.length}</span>

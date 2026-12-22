@@ -115,8 +115,8 @@ describe("project mutations", () => {
     const second = { ...duplicatePieceDefinition(first, project), id: "piece_2", name: "piece_2" };
     second.holes[0].pieceId = first.id;
     project.pieces.push(second);
-    project.sheet.instances.push({ id: "s1", pieceId: first.id, x: 0, y: 0, rotation: 0, mirror: false });
-    project.sheet.instances.push({ id: "s2", pieceId: second.id, x: 0, y: 0, rotation: 0, mirror: false });
+    project.sheets[0].instances.push({ id: "s1", pieceId: first.id, x: 0, y: 0, rotation: 0, mirror: false });
+    project.sheets[0].instances.push({ id: "s2", pieceId: second.id, x: 0, y: 0, rotation: 0, mirror: false });
     project.rolls[0].includePieceIds = [first.id, second.id];
     project.rolls[0].placements.push({ id: "rp1", pieceId: first.id, x: 0, y: 0, rotation: 0, mirror: false });
     project.seams.push(createSeamCheck(project, first.id));
@@ -133,7 +133,7 @@ describe("project mutations", () => {
     });
     deletePieceFromProject(project, first.id);
     expect(project.pieces.map((piece) => piece.id)).toEqual([second.id]);
-    expect(project.sheet.instances.map((instance) => instance.id)).toEqual(["s2"]);
+    expect(project.sheets[0].instances.map((instance) => instance.id)).toEqual(["s2"]);
     expect(project.rolls[0].placements).toEqual([]);
     expect(project.rolls[0].includePieceIds).toEqual([second.id]);
     expect(project.seams.map((seam) => seam.id)).toEqual(["se2"]);

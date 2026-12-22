@@ -4,10 +4,13 @@ import {
   PROJECT_VERSION,
   type Project,
   type RollState,
+  type SheetSize,
   type SheetSettings,
+  type SheetState,
   type Unit,
 } from "./types";
 import { mmToUnitExpression } from "../units";
+import { presetDimensions } from "../sheetSize";
 
 const finiteNumber = z.number().refine(Number.isFinite, { message: "Must be a finite number" });
 const nonNegativeNumber = finiteNumber.min(0, "Must be non-negative");
@@ -286,9 +289,25 @@ const sheetInstanceSchema = z
   })
   .strict();
 
+const sheetSizeSchema = z
+  .object({
+    mode: z.enum(["auto", "fixed"]),
+    preset: z.string().min(1),
+    orientation: z.enum(["portrait", "landscape"]),
+    width: z.number().refine((value) => Number.isFinite(value) && value > 0, {
+      message: "Sheet width must be a positive number",
+    }),
+    height: z.number().refine((value) => Number.isFinite(value) && value > 0, {
+      message: "Sheet height must be a positive number",
+    }),
+  })
+  .strict();
+
 const sheetSchema = z
   .object({
+    id: z.string().min(1),
     title: z.string(),
+    size: sheetSizeSchema,
     settings: sheetSettingsSchema,
     print: z
       .object({
@@ -351,7 +370,7 @@ export const projectSchema = z
     displayUnit: unitSchema,
     variables: z.array(variableSchema),
     pieces: z.array(pieceSchema),
-    sheet: sheetSchema,
+    sheets: z.array(sheetSchema).min(1, "At least one sheet is required"),
     rolls: z.array(rollSchema),
     seams: z.array(seamSchema),
   })
@@ -416,10 +435,17 @@ export function crossReferenceErrors(project: Project): string[] {
       }
     }
   }
-  for (const [index, instance] of project.sheet.instances.entries()) {
-    if (!pieceIds.has(instance.pieceId)) {
-      errors.push(`sheet.instances[${index}].pieceId: references missing piece "${instance.pieceId}"`);
+  for (const [sheetIndex, sheet] of project.sheets.entries()) {
+    for (const [index, instance] of sheet.instances.entries()) {
+      if (!pieceIds.has(instance.pieceId)) {
+        errors.push(
+          `sheets[${sheetIndex}].instances[${index}].pieceId: references missing piece "${instance.pieceId}"`,
+        );
+      }
     }
+  }
+  for (const id of uniqueCheck(project.sheets, (sheet) => sheet.id)) {
+    errors.push(`sheets: duplicate sheet id "${id}"`);
   }
   for (const [rollIndex, roll] of project.rolls.entries()) {
     if (roll.includePieceIds !== null) {
@@ -450,7 +476,26 @@ export type ValidationResult =
   | { ok: true; project: Project }
   | { ok: false; errors: string[] };
 
-export function validateProject(raw: unknown): ValidationResult {
+function migrateLegacyProject(raw: unknown): unknown {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const record = raw as Record<string, unknown>;
+  if (Array.isArray(record.sheets) || !("sheet" in record)) return raw;
+  const legacy = record.sheet;
+  if (legacy === null || typeof legacy !== "object" || Array.isArray(legacy)) return raw;
+  const legacySheet = legacy as Record<string, unknown>;
+  const unit: Unit = record.unit === "mm" || record.unit === "in" ? record.unit : "cm";
+  const migratedSheet = {
+    ...legacySheet,
+    id: typeof legacySheet.id === "string" && legacySheet.id ? legacySheet.id : "sheet_1",
+    size: legacySheet.size ?? defaultSheetSize(unit),
+  };
+  const migrated: Record<string, unknown> = { ...record, sheets: [migratedSheet] };
+  delete migrated.sheet;
+  return migrated;
+}
+
+export function validateProject(rawInput: unknown): ValidationResult {
+  const raw = migrateLegacyProject(rawInput);
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, errors: ["Project file must contain a JSON object."] };
   }
@@ -559,6 +604,37 @@ export function createPiece(unit: Unit, name?: string): Project["pieces"][number
   };
 }
 
+export function defaultSheetSize(unit: Unit): SheetSize {
+  const a4 = presetDimensions("A4", "portrait", unit) ?? { width: 210, height: 297 };
+  return {
+    mode: "auto",
+    preset: "A4",
+    orientation: "portrait",
+    width: a4.width,
+    height: a4.height,
+  };
+}
+
+export function defaultPrintSettings(unit: Unit) {
+  return {
+    page: "A4",
+    orientation: "portrait" as const,
+    overlap: Number(mmToUnitExpression(5, unit)),
+    printableMargin: Number(mmToUnitExpression(10, unit)),
+  };
+}
+
+export function createSheet(unit: Unit, index = 1, title?: string): SheetState {
+  return {
+    id: newId("sheet"),
+    title: title ?? (index === 1 ? "Pattern sheet" : `Sheet ${index}`),
+    size: defaultSheetSize(unit),
+    settings: defaultSheetSettings(unit),
+    print: defaultPrintSettings(unit),
+    instances: [],
+  };
+}
+
 export function createDefaultProject(unit: Unit = "cm"): Project {
   return {
     format: PROJECT_FORMAT,
@@ -568,17 +644,7 @@ export function createDefaultProject(unit: Unit = "cm"): Project {
     displayUnit: unit,
     variables: [],
     pieces: [createPiece(unit, "piece_1")],
-    sheet: {
-      title: "Pattern sheet",
-      settings: defaultSheetSettings(unit),
-      print: {
-        page: "A4",
-        orientation: "portrait",
-        overlap: Number(mmToUnitExpression(5, unit)),
-        printableMargin: Number(mmToUnitExpression(10, unit)),
-      },
-      instances: [],
-    },
+    sheets: [createSheet(unit, 1, "Pattern sheet")],
     rolls: [createRoll(unit, 1)],
     seams: [],
   };
