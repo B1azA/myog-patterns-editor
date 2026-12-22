@@ -2396,6 +2396,40 @@ test("sheet: manual placement, overlap warning, rotation, exports and tiled prin
   await expect(page.locator(".print-page").first()).toBeVisible();
   const tileCount = await page.locator(".print-page").count();
   expect(tileCount).toBeGreaterThanOrEqual(2);
+  const printGeometry = await page.locator(".print-page").evaluateAll((pages) =>
+    pages.map((page) => {
+      const pageBox = page.getBoundingClientRect();
+      const svgBox = page.querySelector("svg")?.getBoundingClientRect();
+      const style = getComputedStyle(page);
+      return {
+        display: style.display,
+        aspectRatio: style.aspectRatio,
+        x: pageBox.x,
+        y: pageBox.y,
+        width: pageBox.width,
+        height: pageBox.height,
+        svgX: svgBox?.x ?? Number.NaN,
+        svgY: svgBox?.y ?? Number.NaN,
+        svgWidth: svgBox?.width ?? Number.NaN,
+        svgHeight: svgBox?.height ?? Number.NaN,
+      };
+    }),
+  );
+  for (let index = 0; index < printGeometry.length; index += 1) {
+    const box = printGeometry[index];
+    // Print pages must be plain top-left aligned blocks with the SVG filling the
+    // paper exactly; flex centering or inline aspect-ratio could shift content.
+    expect(box.display).toBe("block");
+    expect(box.aspectRatio).toBe("auto");
+    expect(box.x).toBeCloseTo(0, 2);
+    expect(box.svgX).toBeCloseTo(box.x, 2);
+    expect(box.svgY).toBeCloseTo(box.y, 2);
+    expect(box.svgWidth).toBeCloseTo(box.width, 2);
+    expect(box.svgHeight).toBeCloseTo(box.height, 2);
+    if (index > 0) {
+      expect(box.y).toBeCloseTo(printGeometry[index - 1].y + printGeometry[index - 1].height, 1);
+    }
+  }
   const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
   const pdfText = pdf.toString("latin1");
   const countMatch = pdfText.match(/\/Type\s*\/Pages[\s\S]{0,400}?\/Count\s+(\d+)/);

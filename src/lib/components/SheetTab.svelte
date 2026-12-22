@@ -1571,7 +1571,11 @@
         </div>
         <div class="print-pages">
           {#each tiledPages as page (page.index)}
-            <div class="print-page" style={`aspect-ratio: ${page.pageWidthMm} / ${page.pageHeightMm}; --print-width: ${page.pageWidthMm}mm; --print-height: ${page.pageHeightMm}mm;`}>
+            <div
+              class="print-page"
+              class:last={page.index === tiledPages[tiledPages.length - 1].index}
+              style={`aspect-ratio: ${page.pageWidthMm} / ${page.pageHeightMm}; --print-width: ${page.pageWidthMm}mm; --print-height: ${page.pageHeightMm}mm;`}
+            >
               {@html page.svg}
             </div>
             <div class="row print-toolbar" style="align-items:center">

@@ -1458,68 +1458,106 @@ details.section > .section-body {
 @media print {
   html,
   body {
+    width: auto !important;
     height: auto !important;
+    min-height: 0 !important;
     overflow: visible !important;
-    margin: 0;
-    background: #fff;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
   }
-  #app {
+  body > *:not(.print-modal) {
     display: none !important;
   }
+  #app,
   .app-shell,
   .toasts {
     display: none !important;
   }
-  .modal-backdrop {
+  .modal-backdrop.print-modal {
     position: static !important;
     inset: auto !important;
-    display: block;
-    padding: 0;
-    background: #fff;
-    break-before: avoid;
-    page-break-before: avoid;
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: #fff !important;
+    break-before: avoid !important;
+    page-break-before: avoid !important;
   }
-  .modal {
-    max-width: none;
-    max-height: none;
-    width: auto;
-    box-shadow: none;
-    background: #fff;
+  .print-modal .modal {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    overflow: visible !important;
+    transform: none !important;
   }
-  .modal-head,
-  .modal-foot,
-  .print-toolbar {
+  .print-modal .modal-head,
+  .print-modal .modal-foot,
+  .print-modal .print-toolbar {
     display: none !important;
   }
-  .modal-body {
-    padding: 0;
-    overflow: visible;
+  .print-modal .modal-body {
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
   }
   .print-pages {
-    display: block;
-    padding: 0;
-    background: #fff;
-    break-before: avoid;
-    page-break-before: avoid;
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    break-before: avoid !important;
+    page-break-before: avoid !important;
   }
   .print-page {
-    width: var(--print-width);
-    height: var(--print-height);
-    aspect-ratio: auto;
-    box-shadow: none;
-    margin: 0;
-    overflow: hidden;
-    break-inside: avoid;
-    page-break-inside: avoid;
-    page-break-after: always;
-    break-after: page;
+    display: block !important;
+    position: relative !important;
+    width: var(--print-width) !important;
+    height: var(--print-height) !important;
+    aspect-ratio: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    overflow: hidden !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    break-after: page !important;
+    page-break-after: always !important;
   }
-  .print-page:last-child {
-    page-break-after: auto;
-    break-after: auto;
+  .print-page.last {
+    break-after: auto !important;
+    page-break-after: auto !important;
+  }
+  .print-page svg {
+    display: block !important;
+    width: var(--print-width) !important;
+    height: var(--print-height) !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 }
-
 .ghost-point {
   pointer-events: none;
 }
