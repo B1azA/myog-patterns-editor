@@ -891,6 +891,7 @@
       return;
     }
     if (!drag || drag.pointerId !== event.pointerId) return;
+    lastPointerClick = null;
     const local = clientToLocal(event.clientX, event.clientY);
     if (drag.mode === "rotate") {
       let angle = (Math.atan2(local.y - drag.centerScreenY, local.x - drag.centerScreenX) * 180) / Math.PI + 90;
@@ -1070,6 +1071,7 @@
         releasePointerCapture({ pointerId: drag.pointerId });
         drag = null;
         guides = { x: null, y: null };
+        lastPointerClick = null;
         handled = true;
       }
       if (ghost && ghost.committedRevision === null) {
