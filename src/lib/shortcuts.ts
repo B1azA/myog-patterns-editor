@@ -30,6 +30,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["+"], label: "Zoom in (also =)" },
       { keys: ["-"], label: "Zoom out" },
       { keys: ["F"], label: "Fit view" },
+      { keys: ["Ctrl/Cmd", "Left drag"], label: "Pan canvas (also middle mouse drag)" },
       { keys: ["G"], label: "Toggle grid" },
       { keys: ["S"], label: "Toggle snapping" },
       { keys: ["["], label: "Select previous item" },
@@ -51,8 +52,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["Shift", "N"], label: "New blank piece" },
       { keys: ["Shift", "D"], label: "Duplicate selected piece" },
       { keys: ["Shift", "A"], label: "Add free annotation" },
-      { keys: ["Double-click"], label: "Edit a connection's parameters" },
-      { keys: ["Delete", "Backspace"], label: "Delete selected point or connection (unused point only)" },
+      { keys: ["Double-click"], label: "Edit point, connection, annotation, internal seam or hole" },
+      { keys: ["Delete", "Backspace"], label: "Delete selected object (unused point only)" },
     ],
   },
   {

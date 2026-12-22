@@ -377,6 +377,27 @@ export interface InternalSeamEval {
   label: string | null;
   kind: string;
   lengthMm: number;
+  nodes?: { x: number; y: number }[];
+}
+
+export interface AnnotationEval {
+  index: number;
+  text: string;
+  /** Final annotation position and size in project base units. */
+  x: number;
+  y: number;
+  size: number;
+  rotation: number;
+  anchor: AnnotationAnchor;
+  color: string;
+}
+
+export interface HoleEval {
+  index: number;
+  label: string | null;
+  kind: "polygon" | "piece";
+  /** Evaluated polygon contour points in project base units (polygon holes only). */
+  polygonPoints: { x: number; y: number }[];
 }
 
 export interface MeasurePathEval {
@@ -395,6 +416,8 @@ export interface PieceEval {
   preview: PiecePreviewInfo | null;
   evaluatedPoints?: WorldPoint[];
   internalSeams?: InternalSeamEval[];
+  holes?: HoleEval[];
+  annotations?: AnnotationEval[];
   measurePaths?: MeasurePathEval[];
   boundsMm?: [number, number, number, number];
   outlineBoundsMm?: [number, number, number, number];

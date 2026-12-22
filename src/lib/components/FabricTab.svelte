@@ -38,6 +38,7 @@
   let fitOnNextEval = false;
   let nudgeTimer: ReturnType<typeof setTimeout> | null = null;
   let guides = $state<{ x: number | null; y: number | null }>({ x: null, y: null });
+  let placementDialogId = $state<string | null>(null);
 
   let ghost = $state<{
     placementId: string;
@@ -54,6 +55,7 @@
     committedRevision: number | null;
   } | null>(null);
 
+  let lastPointerClick: { id: string; time: number; x: number; y: number } | null = null;
   let panning = $state<{
     pointerId: number;
     startClientX: number;
@@ -92,6 +94,13 @@
   const displayUnit = $derived(app.project.displayUnit);
   const currentEval = $derived(roll ? rollEvals[roll.id] : null);
   const selectedPlacement = $derived(roll?.placements.find((item) => item.id === app.ui.selectedPlacementId) ?? null);
+  const dialogPlacement = $derived(roll?.placements.find((item) => item.id === placementDialogId) ?? null);
+  const dialogPlacementInfo = $derived(
+    dialogPlacement ? (currentEval?.placements.find((item) => item.id === dialogPlacement.id) ?? null) : null,
+  );
+  const dialogPlacementPiece = $derived(
+    dialogPlacement ? (app.project.pieces.find((item) => item.id === dialogPlacement.pieceId) ?? null) : null,
+  );
   const evaluationForSelected = $derived(
     currentEval?.placements.find((item) => item.id === app.ui.selectedPlacementId) ?? null,
   );
@@ -695,7 +704,9 @@
   }
 
   function handleBackgroundPointerDown(event: PointerEvent): void {
-    if (event.button === 0 || event.button === 1) startPan(event);
+    if (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey))) {
+      startPan(event);
+    }
   }
 
   function commitGhostPlacement(
@@ -746,11 +757,29 @@
     }
   }
 
+  function isDoublePointerClick(id: string, event: PointerEvent): boolean {
+    const now = performance.now();
+    const previous = lastPointerClick;
+    const isDouble =
+      previous !== null &&
+      previous.id === id &&
+      now - previous.time <= 450 &&
+      Math.hypot(event.clientX - previous.x, event.clientY - previous.y) <= 9;
+    lastPointerClick = isDouble ? null : { id, time: now, x: event.clientX, y: event.clientY };
+    return isDouble;
+  }
+
   function startMove(event: PointerEvent, placementId: string, info: RollPlacementEval): void {
+    if (event.ctrlKey || event.metaKey) return;
     event.stopPropagation();
     if (event.button !== 0) return;
     flushPendingGhost();
     app.selectPlacement(placementId);
+    if (isDoublePointerClick(placementId, event)) {
+      placementDialogId = placementId;
+      event.preventDefault();
+      return;
+    }
     const active = app.activeRoll;
     const placement = active?.placements.find((item) => item.id === placementId);
     if (!active || !placement) return;
@@ -1338,6 +1367,12 @@
                 stroke-dasharray={selected ? undefined : "5,4"}
                 style="cursor:move"
                 onpointerdown={(event) => startMove(event, placement.id, placement)}
+                ondblclick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  app.selectPlacement(placement.id);
+                  placementDialogId = placement.id;
+                }}
               />
               {#if selected}
                 <text
@@ -1434,7 +1469,7 @@
         {/if}
         {#if roll && currentEval}
           <div class="stage-help">
-            roll {formatLength(rollWidthMm, displayUnit, 1)} wide × {formatLength(currentEval.lengthMm, displayUnit, 1)} used · drag empty canvas (or middle mouse) to pan · wheel to zoom · {#if showGrid}grid {gridStep} {baseUnit} · {/if}arrows move selected piece ({baseUnit})
+            roll {formatLength(rollWidthMm, displayUnit, 1)} wide × {formatLength(currentEval.lengthMm, displayUnit, 1)} used · Ctrl/Cmd + drag empty canvas (or middle mouse) to pan · wheel to zoom · double-click placement for actions · {#if showGrid}grid {gridStep} {baseUnit} · {/if}arrows move selected piece ({baseUnit})
           </div>
         {/if}
         {#if stalePreview}
@@ -1610,3 +1645,58 @@
     </div>
   </aside>
 </div>
+{#if dialogPlacement}
+  <div
+    class="modal-backdrop"
+    role="presentation"
+    onclick={(event) => {
+      if (event.target === event.currentTarget && event.detail <= 1) placementDialogId = null;
+    }}
+  >
+    <div class="modal connection-modal" role="dialog" aria-modal="true" aria-label="Edit roll placement">
+      <div class="modal-head">
+        <h2>{placementLabel(dialogPlacement)}</h2>
+        <button class="btn ghost" onclick={() => (placementDialogId = null)} aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="grid2">
+          <div class="field">
+            <label>X across width ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog placement x" type="number" min="0" step="0.1" value={dialogPlacement.x} oninput={(event) => setPlacementNumber(dialogPlacement.id, "x", event.currentTarget.value)} />
+          </div>
+          <div class="field">
+            <label>Y along length ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog placement y" type="number" min="0" step="0.1" value={dialogPlacement.y} oninput={(event) => setPlacementNumber(dialogPlacement.id, "y", event.currentTarget.value)} />
+          </div>
+        </div>
+        <div class="grid2 mt">
+          <div class="field">
+            <label>Rotation (deg clockwise)</label>
+            <input class="mono" aria-label="Dialog placement rotation" type="number" step="1" value={dialogPlacement.rotation} oninput={(event) => setPlacementNumber(dialogPlacement.id, "rotation", event.currentTarget.value)} />
+          </div>
+          <div class="field">
+            <span class="field-label">Mirror</span>
+            <label class="check" style="padding-top:5px">
+              <input type="checkbox" checked={dialogPlacement.mirror} onchange={(event) => patchPlacement(dialogPlacement.id, { mirror: event.currentTarget.checked }, "mirror")} /> horizontal
+            </label>
+          </div>
+        </div>
+        {#if dialogPlacementInfo}
+          <div class="muted tiny mt">Placed size: {formatLength(dialogPlacementInfo.widthMm, displayUnit, 1)} × {formatLength(dialogPlacementInfo.heightMm, displayUnit, 1)}</div>
+        {/if}
+        <div class="row wrap mt">
+          {#each [0, 90, 180, 270] as angle (angle)}
+            <button class="btn small" onclick={() => setPlacementRotation(dialogPlacement.id, angle)}>{angle}°</button>
+          {/each}
+        </div>
+        <div class="row wrap mt">
+          <button class="btn small" disabled={!dialogPlacementPiece} onclick={() => { const pieceId = dialogPlacement.pieceId; placementDialogId = null; app.selectPiece(pieceId); app.ui.activeTab = "piece"; }}>Open piece</button>
+          <button class="btn small danger" onclick={() => { const id = dialogPlacement.id; placementDialogId = null; removePlacement(id); }}>Remove</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" onclick={() => (placementDialogId = null)}>Close</button>
+      </div>
+    </div>
+  </div>
+{/if}

@@ -51,6 +51,7 @@
   let exporting = $state<string | null>(null);
   let tiledPages = $state<TiledPageEval[] | null>(null);
   let tiledBusy = $state(false);
+  let instanceDialogId = $state<string | null>(null);
 
   let snapToGrid = $state(false);
   let showGrid = $state(true);
@@ -76,6 +77,7 @@
     committedRevision: number | null;
   } | null>(null);
 
+  let lastPointerClick: { id: string; time: number; x: number; y: number } | null = null;
   let panning = $state<{
     pointerId: number;
     startClientX: number;
@@ -112,6 +114,10 @@
   const instances = $derived(sheet.instances);
   const selectedInstance = $derived(instances.find((item) => item.id === app.ui.selectedInstanceId) ?? null);
   const selectedPlacement = $derived(evalData?.placements.find((item) => item.instanceId === app.ui.selectedInstanceId) ?? null);
+  const dialogInstance = $derived(instances.find((item) => item.id === instanceDialogId) ?? null);
+  const dialogInstancePiece = $derived(
+    dialogInstance ? (app.project.pieces.find((item) => item.id === dialogInstance.pieceId) ?? null) : null,
+  );
   const baseFactor = $derived(unitFactor(app.project.unit));
   const baseUnit = $derived(app.project.unit);
   const displayUnit = $derived(app.project.displayUnit);
@@ -683,7 +689,9 @@
   }
 
   function handleBackgroundPointerDown(event: PointerEvent): void {
-    if (event.button === 0 || event.button === 1) startPan(event);
+    if (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey))) {
+      startPan(event);
+    }
   }
 
   function contentBox(placement: SheetPlacementEval): { x0: number; y0: number; x1: number; y1: number } {
@@ -741,11 +749,29 @@
     }
   }
 
+  function isDoublePointerClick(id: string, event: PointerEvent): boolean {
+    const now = performance.now();
+    const previous = lastPointerClick;
+    const isDouble =
+      previous !== null &&
+      previous.id === id &&
+      now - previous.time <= 450 &&
+      Math.hypot(event.clientX - previous.x, event.clientY - previous.y) <= 9;
+    lastPointerClick = isDouble ? null : { id, time: now, x: event.clientX, y: event.clientY };
+    return isDouble;
+  }
+
   function startMove(event: PointerEvent, instanceId: string): void {
+    if (event.ctrlKey || event.metaKey) return;
     event.stopPropagation();
     if (event.button !== 0) return;
     flushPendingGhost();
     app.selectInstance(instanceId);
+    if (isDoublePointerClick(instanceId, event)) {
+      instanceDialogId = instanceId;
+      event.preventDefault();
+      return;
+    }
     const placement = evalData?.placements.find((item) => item.instanceId === instanceId);
     const instance = instances.find((item) => item.id === instanceId);
     if (!placement || !instance || !evalData) return;
@@ -1438,6 +1464,12 @@
                 stroke-dasharray={selected ? undefined : "5,4"}
                 style="cursor:move"
                 onpointerdown={(event) => startMove(event, placement.instanceId)}
+                ondblclick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  app.selectInstance(placement.instanceId);
+                  instanceDialogId = placement.instanceId;
+                }}
               />
               {#if selected}
                 <text x={placement.sx} y={placement.sy - 8} font-size="12.5" font-weight="650" fill="var(--placement-text)" pointer-events="none">{placement.label}</text>
@@ -1525,7 +1557,7 @@
         {/if}
         {#if evalData}
           <div class="stage-help">
-            drag empty canvas (or middle mouse) to pan · wheel to zoom · {#if showGrid}grid {gridStep} {baseUnit} · {/if}arrows move selected piece ({baseUnit})
+            Ctrl/Cmd + drag empty canvas (or middle mouse) to pan · wheel to zoom · double-click piece for actions · {#if showGrid}grid {gridStep} {baseUnit} · {/if}arrows move selected piece ({baseUnit})
           </div>
         {/if}
         {#if showStale}
@@ -1789,6 +1821,60 @@
     </div>
   </aside>
 </div>
+
+{#if dialogInstance}
+  <div
+    class="modal-backdrop"
+    role="presentation"
+    onclick={(event) => {
+      if (event.target === event.currentTarget && event.detail <= 1) instanceDialogId = null;
+    }}
+  >
+    <div class="modal connection-modal" role="dialog" aria-modal="true" aria-label="Edit sheet instance">
+      <div class="modal-head">
+        <h2>{dialogInstancePiece?.label || dialogInstancePiece?.name || "Missing piece"}</h2>
+        <button class="btn ghost" onclick={() => (instanceDialogId = null)} aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="grid2">
+          <div class="field">
+            <label>X ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog instance x" type="number" step="0.1" value={dialogInstance.x} oninput={(event) => setInstanceNumber(dialogInstance.id, "x", event.currentTarget.value)} />
+          </div>
+          <div class="field">
+            <label>Y ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog instance y" type="number" step="0.1" value={dialogInstance.y} oninput={(event) => setInstanceNumber(dialogInstance.id, "y", event.currentTarget.value)} />
+          </div>
+        </div>
+        <div class="grid2 mt">
+          <div class="field">
+            <label>Rotation (deg clockwise)</label>
+            <input class="mono" aria-label="Dialog instance rotation" type="number" step="1" value={dialogInstance.rotation} oninput={(event) => setInstanceNumber(dialogInstance.id, "rotation", event.currentTarget.value)} />
+          </div>
+          <div class="field">
+            <span class="field-label">Mirror</span>
+            <label class="check" style="padding-top:5px">
+              <input type="checkbox" checked={dialogInstance.mirror} onchange={(event) => patchInstance(dialogInstance.id, { mirror: event.currentTarget.checked }, "mirror")} /> horizontal
+            </label>
+          </div>
+        </div>
+        <div class="row wrap mt">
+          {#each [0, 90, 180, 270] as angle (angle)}
+            <button class="btn small" onclick={() => setRotationPreset(dialogInstance.id, angle)}>{angle}°</button>
+          {/each}
+        </div>
+        <div class="row wrap mt">
+          <button class="btn small" onclick={() => { app.selectInstance(dialogInstance.id); duplicateInstance(); instanceDialogId = null; }}>Duplicate</button>
+          <button class="btn small" disabled={!dialogInstancePiece} onclick={() => { const pieceId = dialogInstance.pieceId; instanceDialogId = null; app.selectPiece(pieceId); app.ui.activeTab = "piece"; }}>Open piece</button>
+          <button class="btn small danger" onclick={() => { const id = dialogInstance.id; instanceDialogId = null; removeInstance(id); }}>Remove</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" onclick={() => (instanceDialogId = null)}>Close</button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 {#if tiledPages}
   {@const first = tiledPages[0]}

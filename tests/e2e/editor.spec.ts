@@ -271,12 +271,22 @@ test("piece canvas: grid, stable view, pan/zoom, fixed-size points, drag clamp, 
   expect(Math.abs(sizeAfterZoom.width - sizeBefore.width)).toBeLessThan(0.75);
   expect(Math.abs(sizeAfterZoom.height - sizeBefore.height)).toBeLessThan(0.75);
 
-  // Dragging empty canvas pans the view without changing the project.
+  // Plain left-drag on empty canvas no longer pans; Ctrl/Cmd + left-drag does.
   const panStart = { x: stageBox.x + stageBox.width * 0.9, y: stageBox.y + stageBox.height * 0.12 };
   await page.mouse.move(panStart.x, panStart.y);
   await page.mouse.down();
   await page.mouse.move(panStart.x + 60, panStart.y + 40, { steps: 6 });
   await page.mouse.up();
+  await page.waitForTimeout(150);
+  const aPlain = await centerOf(handles.nth(0));
+  expect(Math.abs(aPlain.x - aZoom.x)).toBeLessThan(1.5);
+  expect(Math.abs(aPlain.y - aZoom.y)).toBeLessThan(1.5);
+  await page.keyboard.down("Control");
+  await page.mouse.move(panStart.x, panStart.y);
+  await page.mouse.down();
+  await page.mouse.move(panStart.x + 60, panStart.y + 40, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.up("Control");
   await page.waitForTimeout(150);
   const aPan = await centerOf(handles.nth(0));
   expect(aPan.x - aZoom.x).toBeGreaterThan(48);
@@ -416,13 +426,15 @@ test("piece points: start/last/active colours, cursor icons, arrow keys and glob
   await expect(ghost).toHaveCount(0);
   await expect.poll(() => fillOf(0)).toBe("rgb(31, 111, 92)");
 
-  // Panning shows the grabbing cursor.
+  // Ctrl + left drag pans and shows the grabbing cursor.
   const stageBox = await page.locator(".svg-stage").boundingBox();
   if (!stageBox) throw new Error("Stage missing");
+  await page.keyboard.down("Control");
   await page.mouse.move(stageBox.x + stageBox.width * 0.9, stageBox.y + stageBox.height * 0.12);
   await page.mouse.down();
   await expect(page.locator("svg.overlay")).toHaveCSS("cursor", "grabbing");
   await page.mouse.up();
+  await page.keyboard.up("Control");
   await page.click('button[aria-label="Fit piece"]');
   await page.waitForTimeout(200);
 
@@ -1092,7 +1104,10 @@ test("keyboard shortcuts, shortcut help modal and input guards", async ({ page }
   await expect(shortcuts).toContainText("Toggle Add connection mode");
   await expect(shortcuts).toContainText("Next connection type");
   await expect(shortcuts).toContainText("Double-click");
-  await expect(shortcuts).toContainText("Delete selected point");
+  await expect(shortcuts).toContainText("Pan canvas");
+  await expect(shortcuts).toContainText("Ctrl/Cmd");
+  await expect(shortcuts).toContainText("Left drag");
+  await expect(shortcuts).toContainText("Delete selected object");
   await page.keyboard.press("Escape");
   await expect(shortcuts).toHaveCount(0);
 
@@ -1866,6 +1881,142 @@ test("piece expressions support cross-piece point references and path lengths", 
   await expect(pieceBadge(page)).toHaveText("invalid");
   await expect(page.locator(".error-box").first()).toContainText("Unknown piece 'missing'");
   await expect(page.locator(".error-box").first()).toContainText("internalSeams[0].nodes[1].x");
+});
+
+test("canvas objects can be dragged and double-clicked to edit annotations, points, seams and holes", async ({ page }) => {
+  await page.goto("/?example=feature-playground", { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });
+  await expect(pieceBadge(page)).toHaveText("valid");
+
+  // Free annotation: select, drag, then double-click for the editor dialog.
+  const annotationInputs = section(page, "Free annotations").locator(".card").first().locator("input.mono");
+  const annXBefore = Number(await annotationInputs.nth(0).inputValue());
+  const annYBefore = Number(await annotationInputs.nth(1).inputValue());
+  const annotationBox = await page.locator(".annotation-hit").first().boundingBox();
+  if (!annotationBox) throw new Error("Annotation hit box missing");
+  const annX = annotationBox.x + annotationBox.width / 2;
+  const annY = annotationBox.y + annotationBox.height / 2;
+  await page.mouse.move(annX, annY);
+  await page.mouse.down();
+  await page.mouse.move(annX + 45, annY + 24, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.locator(".annotation-object.selected")).toHaveCount(1);
+  await expect.poll(async () => Number(await annotationInputs.nth(0).inputValue())).not.toBeCloseTo(annXBefore, 3);
+  await expect.poll(async () => Number(await annotationInputs.nth(1).inputValue())).not.toBeCloseTo(annYBefore, 3);
+  await page.waitForTimeout(450);
+  const movedAnnotationBox = await page.locator(".annotation-hit").first().boundingBox();
+  if (!movedAnnotationBox) throw new Error("Moved annotation hit box missing");
+  await page.mouse.dblclick(
+    movedAnnotationBox.x + movedAnnotationBox.width / 2,
+    movedAnnotationBox.y + movedAnnotationBox.height / 2,
+  );
+  const annotationDialog = page.locator('[aria-label="Edit annotation"]');
+  await expect(annotationDialog).toBeVisible();
+  await annotationDialog.locator('input[aria-label="Dialog annotation text"]').fill("Moved note");
+  await expect.poll(async () => (await page.locator(".svg-preview-layer").innerHTML()).includes("Moved note")).toBe(true);
+  await annotationDialog.locator('button[aria-label="Close"]').click();
+  await expect(annotationDialog).toHaveCount(0);
+
+  // Point double-click opens a point editor; dragging still works.
+  const pointHandle = page.locator("svg.overlay g.point-handle").first();
+  const pointBox = await pointHandle.boundingBox();
+  if (!pointBox) throw new Error("Point handle missing");
+  await page.mouse.dblclick(pointBox.x + pointBox.width / 2, pointBox.y + pointBox.height / 2);
+  const pointDialog = page.locator('[aria-label^="Edit point"]');
+  await expect(pointDialog).toBeVisible();
+  await pointDialog.locator('button[aria-label="Close"]').click();
+  await expect(pointDialog).toHaveCount(0);
+
+  // Internal seam: node handles can be dragged and double-clicked.
+  await expect(page.locator(".seam-node-handle")).toHaveCount(2);
+  const seamInputs = section(page, "Internal seams")
+    .locator(".internal-seam-card")
+    .first()
+    .locator('input[aria-label^="Seam node"]');
+  const seamXBefore = Number(await seamInputs.nth(0).inputValue());
+  const seamYBefore = Number(await seamInputs.nth(1).inputValue());
+  const seamNodeBox = await page.locator(".seam-node-handle").first().boundingBox();
+  if (!seamNodeBox) throw new Error("Seam node handle missing");
+  await page.mouse.move(seamNodeBox.x + seamNodeBox.width / 2, seamNodeBox.y + seamNodeBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(seamNodeBox.x + seamNodeBox.width / 2 + 30, seamNodeBox.y + seamNodeBox.height / 2 + 18, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => Number(await seamInputs.nth(0).inputValue())).not.toBeCloseTo(seamXBefore, 3);
+  await expect.poll(async () => Number(await seamInputs.nth(1).inputValue())).not.toBeCloseTo(seamYBefore, 3);
+  await page.waitForTimeout(450);
+  const seamNodeMoved = await page.locator(".seam-node-handle").first().boundingBox();
+  if (!seamNodeMoved) throw new Error("Moved seam node missing");
+  await page.mouse.dblclick(
+    seamNodeMoved.x + seamNodeMoved.width / 2,
+    seamNodeMoved.y + seamNodeMoved.height / 2,
+  );
+  const seamDialog = page.locator('[aria-label="Edit internal seam"]');
+  await expect(seamDialog).toBeVisible();
+  await seamDialog.locator('button[aria-label="Close"]').first().click();
+  await expect(seamDialog).toHaveCount(0);
+
+  // Polygon hole nodes on the patch pocket can be dragged and double-clicked.
+  await page.locator("aside.panel").first().locator(".piece-item").filter({ hasText: "Patch pocket" }).click();
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".hole-node-handle")).toHaveCount(4);
+  const holeInputs = section(page, "Holes").locator('input[aria-label="Hole point x"]');
+  const holeXBefore = Number(await holeInputs.first().inputValue());
+  const holeNodeBox = await page.locator(".hole-node-handle").first().boundingBox();
+  if (!holeNodeBox) throw new Error("Hole node handle missing");
+  await page.mouse.move(holeNodeBox.x + holeNodeBox.width / 2, holeNodeBox.y + holeNodeBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(holeNodeBox.x + holeNodeBox.width / 2 + 90, holeNodeBox.y + holeNodeBox.height / 2 + 60, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => Number(await holeInputs.first().inputValue())).not.toBeCloseTo(holeXBefore, 3);
+  await page.waitForTimeout(450);
+  const holeNodeMoved = await page.locator(".hole-node-handle").first().boundingBox();
+  if (!holeNodeMoved) throw new Error("Moved hole node missing");
+  await page.mouse.dblclick(
+    holeNodeMoved.x + holeNodeMoved.width / 2,
+    holeNodeMoved.y + holeNodeMoved.height / 2,
+  );
+  const holeDialog = page.locator('[aria-label="Edit hole"]');
+  await expect(holeDialog).toBeVisible();
+  await holeDialog.locator('button[aria-label="Close"]').click();
+  await expect(holeDialog).toHaveCount(0);
+  await expect(page.locator(".error-box")).toHaveCount(0);
+});
+
+test("double-click opens instance and roll placement action menus", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+
+  await page.getByRole("button", { name: /^Sheet/ }).click();
+  await page.getByRole("button", { name: "+ First piece" }).click();
+  const instanceRect = page.locator('svg.overlay rect[style*="cursor:move"]').first();
+  await expect(instanceRect).toBeVisible();
+  const instanceBox = await instanceRect.boundingBox();
+  if (!instanceBox) throw new Error("Sheet instance rectangle missing");
+  await page.mouse.dblclick(
+    instanceBox.x + instanceBox.width / 2,
+    instanceBox.y + instanceBox.height / 2,
+  );
+  const instanceDialog = page.locator('[aria-label="Edit sheet instance"]');
+  await expect(instanceDialog).toBeVisible();
+  await instanceDialog.locator('input[aria-label="Dialog instance rotation"]').fill("90");
+  await instanceDialog.locator('button.btn.primary', { hasText: "Close" }).click();
+  await expect(instanceDialog).toHaveCount(0);
+  await expect(page.locator('input[id^="inst-r-"]')).toHaveValue("90");
+
+  await page.getByRole("button", { name: /^Fabric rolls/ }).click();
+  await page.getByRole("button", { name: "Auto layout" }).click();
+  const placementRect = page.locator('svg.overlay rect[style*="cursor:move"]').first();
+  await expect(placementRect).toBeVisible();
+  const placementBox = await placementRect.boundingBox();
+  if (!placementBox) throw new Error("Roll placement rectangle missing");
+  await page.mouse.dblclick(
+    placementBox.x + placementBox.width / 2,
+    placementBox.y + placementBox.height / 2,
+  );
+  const placementDialog = page.locator('[aria-label="Edit roll placement"]');
+  await expect(placementDialog).toBeVisible();
+  await placementDialog.locator('button[aria-label="Close"]').click();
+  await expect(placementDialog).toHaveCount(0);
 });
 
 test("piece edge selection highlights the connection and Delete removes it", async ({ page }) => {

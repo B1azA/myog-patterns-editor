@@ -83,8 +83,51 @@
   let measureHover = $state<MeasureAnchor | null>(null);
   let measureNotice = $state<string | null>(null);
   let connectionDialogId = $state<string | null>(null);
+  let pointDialogId = $state<string | null>(null);
+  let annotationDialogId = $state<string | null>(null);
+  let seamDialogId = $state<string | null>(null);
+  let holeDialogId = $state<string | null>(null);
   let selectedConnectionId = $state<string | null>(null);
+  let selectedAnnotationId = $state<string | null>(null);
+  let selectedSeamId = $state<string | null>(null);
+  let selectedHoleId = $state<string | null>(null);
   let activeMultiConnectionId = $state<string | null>(null);
+  let objectGhost = $state<
+    | { kind: "annotation"; id: string; x: number; y: number; size: number; rotation: number; committedRevision: number | null }
+    | { kind: "seam"; id: string; nodes: { x: number; y: number }[]; committedRevision: number | null }
+    | { kind: "hole"; id: string; points: { x: number; y: number }[]; committedRevision: number | null }
+    | null
+  >(null);
+  let lastPointerClick: { key: string; time: number; x: number; y: number } | null = null;
+  let objectDrag = $state<
+    | {
+        kind: "annotation";
+        id: string;
+        mode: "move" | "rotate" | "resize";
+        pointerId: number;
+        startClientX: number;
+        startClientY: number;
+        startX: number;
+        startY: number;
+        startSize: number;
+        startRotation: number;
+        startPointerAngle: number;
+        startDistance: number;
+        pendingCommittedRevision: number | null;
+      }
+    | {
+        kind: "seam" | "hole";
+        id: string;
+        mode: "move" | "node";
+        nodeIndex: number;
+        pointerId: number;
+        startClientX: number;
+        startClientY: number;
+        startPoints: { x: number; y: number }[];
+        pendingCommittedRevision: number | null;
+      }
+    | null
+  >(null);
   let newOperationType = $state<OperationType>("add_notch");
   let ghost = $state<{
     pointId: string;
@@ -275,6 +318,112 @@
 
   const measurePaths = $derived<MeasurePathEval[]>(evaluation?.measurePaths ?? []);
 
+  const annotationViews = $derived.by(() => {
+    if (!piece) return [];
+    return (evaluation?.annotations ?? []).flatMap((ann) => {
+      const def = piece.annotations[ann.index];
+      if (!def) return [];
+      const ghostAnn =
+        objectGhost?.kind === "annotation" && objectGhost.id === def.id ? objectGhost : null;
+      const x = ghostAnn?.x ?? ann.x;
+      const y = ghostAnn?.y ?? ann.y;
+      const size = ghostAnn?.size ?? ann.size;
+      const rotation = ghostAnn?.rotation ?? ann.rotation;
+      const text = def.text || ann.text || " ";
+      const sx = worldToScreenX(x);
+      const sy = worldToScreenY(y);
+      const fontPx = size * baseFactor * DEFAULT_ZOOM;
+      const widthPx = Math.max(text.length, 1) * fontPx * 0.62;
+      const heightPx = fontPx * 1.15;
+      const left = ann.anchor === "middle" ? -widthPx / 2 : ann.anchor === "end" ? -widthPx : 0;
+      const top = -heightPx * 0.72;
+      return [
+        {
+          id: def.id,
+          index: ann.index,
+          text,
+          x,
+          y,
+          size,
+          rotation,
+          anchor: ann.anchor,
+          color: def.color || ann.color,
+          sx,
+          sy,
+          widthPx,
+          heightPx,
+          left,
+          top,
+          selected: selectedAnnotationId === def.id,
+        },
+      ];
+    });
+  });
+
+  const seamViews = $derived.by(() => {
+    if (!piece) return [];
+    return (piece.internalSeams ?? []).flatMap((def, index) => {
+      const path = measurePaths.find((item) => item.id === `internal:${index}`);
+      const evaluated = evaluation?.internalSeams?.find((item) => item.index === index);
+      const ghostSeam =
+        objectGhost?.kind === "seam" && objectGhost.id === def.id ? objectGhost : null;
+      const nodes = ghostSeam?.nodes ?? evaluated?.nodes ?? [];
+      const points = path
+        ? path.points
+            .map(([x, y]) => `${worldToScreenX(x).toFixed(2)},${worldToScreenY(y).toFixed(2)}`)
+            .join(" ")
+        : "";
+      return [
+        {
+          id: def.id,
+          index,
+          label: def.label || `Seam ${index + 1}`,
+          points,
+          selected: selectedSeamId === def.id,
+          nodes: nodes.map((node, nodeIndex) => ({
+            index: nodeIndex,
+            sx: worldToScreenX(node.x),
+            sy: worldToScreenY(node.y),
+          })),
+        },
+      ];
+    });
+  });
+
+  const holeViews = $derived.by(() => {
+    if (!piece) return [];
+    return piece.holes.flatMap((def, index) => {
+      const path =
+        measurePaths.find((item) => item.id === `hole:${index}:stitch`) ??
+        measurePaths.find((item) => item.id === `hole:${index}:cut`);
+      const evaluated = evaluation?.holes?.[index];
+      const ghostHole =
+        objectGhost?.kind === "hole" && objectGhost.id === def.id ? objectGhost : null;
+      const points = ghostHole?.points ?? evaluated?.polygonPoints ?? [];
+      const pointsText = path
+        ? path.points
+            .map(([x, y]) => `${worldToScreenX(x).toFixed(2)},${worldToScreenY(y).toFixed(2)}`)
+            .join(" ")
+        : points
+            .map((point) => `${worldToScreenX(point.x).toFixed(2)},${worldToScreenY(point.y).toFixed(2)}`)
+            .join(" ");
+      return [
+        {
+          id: def.id,
+          index,
+          label: def.label || `Hole ${index + 1}`,
+          points: pointsText,
+          selected: selectedHoleId === def.id,
+          nodes: points.map((point, nodeIndex) => ({
+            index: nodeIndex,
+            sx: worldToScreenX(point.x),
+            sy: worldToScreenY(point.y),
+          })),
+        },
+      ];
+    });
+  });
+
   interface MeasureSegmentInfo {
     a: MeasureAnchor;
     b: MeasureAnchor;
@@ -351,6 +500,26 @@
     if (!piece || !dialogConnection || dialogIndex < 0) return "Connection parameters";
     return connectionTitle(dialogIndex, dialogConnection, piece.points, connectionEdges[dialogIndex]?.letter);
   });
+
+  const pointDialog = $derived.by(() =>
+    piece && pointDialogId ? (piece.points.find((item) => item.id === pointDialogId) ?? null) : null,
+  );
+  const annotationDialog = $derived.by(() =>
+    piece && annotationDialogId
+      ? (piece.annotations.find((item) => item.id === annotationDialogId) ?? null)
+      : null,
+  );
+  const seamDialogIndex = $derived.by(() =>
+    piece && seamDialogId
+      ? (piece.internalSeams ?? []).findIndex((item) => item.id === seamDialogId)
+      : -1,
+  );
+  const seamDialog = $derived.by(() =>
+    piece && seamDialogIndex >= 0 ? ((piece.internalSeams ?? [])[seamDialogIndex] ?? null) : null,
+  );
+  const holeDialog = $derived.by(() =>
+    piece && holeDialogId ? (piece.holes.find((item) => item.id === holeDialogId) ?? null) : null,
+  );
 
   const sketchViews = $derived.by(() =>
     sketchSegments.map((segment) => ({
@@ -574,7 +743,7 @@
   }
 
   function handleWheel(event: WheelEvent): void {
-    if (dragging || panning) return;
+    if (dragging || panning || objectDrag) return;
     event.preventDefault();
     if (!stageEl) return;
     const local = clientToLocal(event.clientX, event.clientY);
@@ -599,8 +768,18 @@
       pendingRevealPointId = null;
       selectedPointId = null;
       selectedConnectionId = null;
-      connectionMode = false;
+      selectedAnnotationId = null;
+      selectedSeamId = null;
+      selectedHoleId = null;
       connectionDialogId = null;
+      pointDialogId = null;
+      annotationDialogId = null;
+      seamDialogId = null;
+      holeDialogId = null;
+      objectGhost = null;
+      objectDrag = null;
+      lastPointerClick = null;
+      connectionMode = false;
       activeMultiConnectionId = null;
       stopMeasureMode();
       if (nudgeTimer) {
@@ -667,6 +846,9 @@
     const revision = app.lastEvaluatedRevision;
     if (ghost && ghost.committedRevision !== null && revision >= ghost.committedRevision) {
       ghost = null;
+    }
+    if (objectGhost && objectGhost.committedRevision !== null && revision >= objectGhost.committedRevision) {
+      objectGhost = null;
     }
   });
 
@@ -1194,6 +1376,394 @@
     selectedPointId = piece.points[next].id;
   }
 
+  // ------------------------------------------------------- object mouse UX --
+
+  function clearOtherSelections(keep?: "point" | "connection" | "annotation" | "seam" | "hole"): void {
+    if (keep !== "point") selectedPointId = null;
+    if (keep !== "connection") selectedConnectionId = null;
+    if (keep !== "annotation") selectedAnnotationId = null;
+    if (keep !== "seam") selectedSeamId = null;
+    if (keep !== "hole") selectedHoleId = null;
+  }
+
+  function seamBaseNodes(seamId: string): { x: number; y: number }[] {
+    if (!piece) return [];
+    const index = (piece.internalSeams ?? []).findIndex((item) => item.id === seamId);
+    if (index < 0) return [];
+    if (objectGhost?.kind === "seam" && objectGhost.id === seamId) {
+      return objectGhost.nodes.map((node) => ({ ...node }));
+    }
+    const evaluated = evaluation?.internalSeams?.find((item) => item.index === index);
+    if (evaluated?.nodes?.length) {
+      return evaluated.nodes.map((node) => ({ x: node.x, y: node.y }));
+    }
+    const def = piece.internalSeams[index];
+    return def.nodes.map((node) => ({ x: Number(node.x) || 0, y: Number(node.y) || 0 }));
+  }
+
+  function holeBasePoints(holeId: string): { x: number; y: number }[] {
+    if (!piece) return [];
+    const index = piece.holes.findIndex((item) => item.id === holeId);
+    if (index < 0) return [];
+    if (objectGhost?.kind === "hole" && objectGhost.id === holeId) {
+      return objectGhost.points.map((point) => ({ ...point }));
+    }
+    const evaluated = evaluation?.holes?.[index];
+    if (evaluated?.polygonPoints?.length) {
+      return evaluated.polygonPoints.map((point) => ({ x: point.x, y: point.y }));
+    }
+    const def = piece.holes[index];
+    return def.points.map((point) => ({ x: Number(point.x) || 0, y: Number(point.y) || 0 }));
+  }
+
+  function isDoublePointerClick(key: string, event: PointerEvent): boolean {
+    const now = performance.now();
+    const previous = lastPointerClick;
+    const isDouble =
+      previous !== null &&
+      previous.key === key &&
+      now - previous.time <= 450 &&
+      Math.hypot(event.clientX - previous.x, event.clientY - previous.y) <= 9;
+    lastPointerClick = isDouble ? null : { key, time: now, x: event.clientX, y: event.clientY };
+    return isDouble;
+  }
+
+  function startAnnotationDrag(event: PointerEvent, id: string, mode: "move" | "rotate" | "resize"): void {
+    if (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey))) {
+      startPan(event);
+      return;
+    }
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    const view = annotationViews.find((item) => item.id === id);
+    if (!view) return;
+    event.preventDefault();
+    clearOtherSelections("annotation");
+    selectedAnnotationId = id;
+    if (mode === "move" && isDoublePointerClick(`annotation:${id}`, event)) {
+      annotationDialogId = id;
+      return;
+    }
+    const local = clientToLocal(event.clientX, event.clientY);
+    const anchorSX = worldToScreenX(view.x);
+    const anchorSY = worldToScreenY(view.y);
+    const angle = (Math.atan2(local.y - anchorSY, local.x - anchorSX) * 180) / Math.PI;
+    const distance = Math.max(1, Math.hypot(local.x - anchorSX, local.y - anchorSY));
+    const pending =
+      objectGhost?.kind === "annotation" && objectGhost.id === id
+        ? objectGhost.committedRevision
+        : null;
+    objectDrag = {
+      kind: "annotation",
+      id,
+      mode,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startX: view.x,
+      startY: view.y,
+      startSize: view.size,
+      startRotation: view.rotation,
+      startPointerAngle: angle,
+      startDistance: distance,
+      pendingCommittedRevision: pending,
+    };
+    objectGhost = {
+      kind: "annotation",
+      id,
+      x: view.x,
+      y: view.y,
+      size: view.size,
+      rotation: view.rotation,
+      committedRevision: pending,
+    };
+    overlaySvg?.setPointerCapture?.(event.pointerId);
+  }
+
+  function startPointsDrag(
+    event: PointerEvent,
+    kind: "seam" | "hole",
+    id: string,
+    nodeIndex: number | null,
+  ): void {
+    if (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey))) {
+      startPan(event);
+      return;
+    }
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    const points = kind === "seam" ? seamBaseNodes(id) : holeBasePoints(id);
+    if (points.length === 0) return;
+    event.preventDefault();
+    clearOtherSelections(kind);
+    if (kind === "seam") selectedSeamId = id;
+    else selectedHoleId = id;
+    const clickKey = nodeIndex === null ? `${kind}:${id}` : `${kind}-node:${id}:${nodeIndex}`;
+    if (isDoublePointerClick(clickKey, event)) {
+      if (kind === "seam") seamDialogId = id;
+      else holeDialogId = id;
+      return;
+    }
+    const pending =
+      objectGhost?.kind === kind && objectGhost.id === id ? objectGhost.committedRevision : null;
+    objectDrag = {
+      kind,
+      id,
+      mode: nodeIndex === null ? "move" : "node",
+      nodeIndex: nodeIndex ?? -1,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startPoints: points.map((point) => ({ ...point })),
+      pendingCommittedRevision: pending,
+    };
+    objectGhost =
+      kind === "seam"
+        ? { kind: "seam", id, nodes: points.map((point) => ({ ...point })), committedRevision: pending }
+        : { kind: "hole", id, points: points.map((point) => ({ ...point })), committedRevision: pending };
+    overlaySvg?.setPointerCapture?.(event.pointerId);
+  }
+
+  function handleObjectPointerMove(event: PointerEvent): boolean {
+    if (!objectDrag || objectDrag.pointerId !== event.pointerId) return false;
+    lastPointerClick = null;
+    const dragState = objectDrag;
+    if (dragState.kind === "annotation") {
+      if (dragState.mode === "move") {
+        let x = dragState.startX + (event.clientX - dragState.startClientX) / scale;
+        let y = dragState.startY + (event.clientY - dragState.startClientY) / scale;
+        if (snapToGrid && gridStep > 0) {
+          x = Math.round(x / gridStep) * gridStep;
+          y = Math.round(y / gridStep) * gridStep;
+        }
+        x = roundClean(x, 4);
+        y = roundClean(y, 4);
+        objectGhost = {
+          kind: "annotation",
+          id: dragState.id,
+          x,
+          y,
+          size: dragState.startSize,
+          rotation: dragState.startRotation,
+          committedRevision: dragState.pendingCommittedRevision,
+        };
+      } else if (dragState.mode === "rotate") {
+        const local = clientToLocal(event.clientX, event.clientY);
+        const anchorSX = worldToScreenX(dragState.startX);
+        const anchorSY = worldToScreenY(dragState.startY);
+        const angle = (Math.atan2(local.y - anchorSY, local.x - anchorSX) * 180) / Math.PI;
+        let rotation = dragState.startRotation + (angle - dragState.startPointerAngle);
+        if (!event.shiftKey) rotation = Math.round(rotation / 15) * 15;
+        rotation = roundClean(((rotation % 360) + 360) % 360, 4);
+        objectGhost = {
+          kind: "annotation",
+          id: dragState.id,
+          x: dragState.startX,
+          y: dragState.startY,
+          size: dragState.startSize,
+          rotation,
+          committedRevision: dragState.pendingCommittedRevision,
+        };
+      } else {
+        const local = clientToLocal(event.clientX, event.clientY);
+        const anchorSX = worldToScreenX(dragState.startX);
+        const anchorSY = worldToScreenY(dragState.startY);
+        const distance = Math.max(1, Math.hypot(local.x - anchorSX, local.y - anchorSY));
+        const size = roundClean(Math.max(0.001, dragState.startSize * (distance / dragState.startDistance)), 4);
+        objectGhost = {
+          kind: "annotation",
+          id: dragState.id,
+          x: dragState.startX,
+          y: dragState.startY,
+          size,
+          rotation: dragState.startRotation,
+          committedRevision: dragState.pendingCommittedRevision,
+        };
+      }
+      return true;
+    }
+    const points = dragState.startPoints.map((point) => ({ ...point }));
+    if (dragState.mode === "move") {
+      let dx = (event.clientX - dragState.startClientX) / scale;
+      let dy = (event.clientY - dragState.startClientY) / scale;
+      if (snapToGrid && gridStep > 0) {
+        dx = Math.round(dx / gridStep) * gridStep;
+        dy = Math.round(dy / gridStep) * gridStep;
+      }
+      for (const point of points) {
+        point.x = roundClean(point.x + dx, 4);
+        point.y = roundClean(point.y + dy, 4);
+      }
+    } else {
+      const target = clientToBase(event.clientX, event.clientY, snapToGrid);
+      if (points[dragState.nodeIndex]) {
+        points[dragState.nodeIndex] = { x: target.x, y: target.y };
+      }
+    }
+    objectGhost =
+      dragState.kind === "seam"
+        ? { kind: "seam", id: dragState.id, nodes: points, committedRevision: dragState.pendingCommittedRevision }
+        : { kind: "hole", id: dragState.id, points, committedRevision: dragState.pendingCommittedRevision };
+    return true;
+  }
+
+  function objectGhostChanged(ghost: NonNullable<typeof objectGhost>, dragState: NonNullable<typeof objectDrag>): boolean {
+    if (ghost.kind === "annotation" && dragState.kind === "annotation") {
+      return (
+        Math.abs(ghost.x - dragState.startX) > 1e-9 ||
+        Math.abs(ghost.y - dragState.startY) > 1e-9 ||
+        Math.abs(ghost.size - dragState.startSize) > 1e-9 ||
+        Math.abs(ghost.rotation - dragState.startRotation) > 1e-9
+      );
+    }
+    if (ghost.kind === "seam" && dragState.kind === "seam") {
+      return ghost.nodes.some((node, index) => {
+        const start = dragState.startPoints[index];
+        return !start || Math.abs(node.x - start.x) > 1e-9 || Math.abs(node.y - start.y) > 1e-9;
+      });
+    }
+    if (ghost.kind === "hole" && dragState.kind === "hole") {
+      return ghost.points.some((point, index) => {
+        const start = dragState.startPoints[index];
+        return !start || Math.abs(point.x - start.x) > 1e-9 || Math.abs(point.y - start.y) > 1e-9;
+      });
+    }
+    return false;
+  }
+
+  function commitObjectGhost(ghost: NonNullable<typeof objectGhost>): void {
+    app.markNextEvaluationImmediate();
+    if (ghost.kind === "annotation") {
+      editPiece((draft) => {
+        const annotation = draft.annotations.find((item) => item.id === ghost.id);
+        if (!annotation) return;
+        annotation.x = cleanNumber(roundClean(ghost.x, 4));
+        annotation.y = cleanNumber(roundClean(ghost.y, 4));
+        annotation.size = cleanNumber(roundClean(ghost.size, 4));
+        annotation.rotation = cleanNumber(roundClean(ghost.rotation, 4));
+      });
+    } else if (ghost.kind === "seam") {
+      editPiece((draft) => {
+        const seam = (draft.internalSeams ?? []).find((item) => item.id === ghost.id);
+        if (!seam) return;
+        seam.nodes = seam.nodes.map((node, index) => {
+          const next = ghost.nodes[index];
+          return next ? { ...node, x: cleanNumber(roundClean(next.x, 4)), y: cleanNumber(roundClean(next.y, 4)) } : node;
+        });
+      });
+    } else {
+      editPiece((draft) => {
+        const hole = draft.holes.find((item) => item.id === ghost.id);
+        if (!hole) return;
+        hole.points = hole.points.map((point, index) => {
+          const next = ghost.points[index];
+          return next ? { ...point, x: cleanNumber(roundClean(next.x, 4)), y: cleanNumber(roundClean(next.y, 4)) } : point;
+        });
+      });
+    }
+    if (ghost.kind === "annotation") {
+      objectGhost = { ...ghost, committedRevision: app.revision };
+    } else if (ghost.kind === "seam") {
+      objectGhost = { ...ghost, committedRevision: app.revision };
+    } else {
+      objectGhost = { ...ghost, committedRevision: app.revision };
+    }
+  }
+
+  function handleObjectPointerUp(event: PointerEvent): boolean {
+    if (!objectDrag || objectDrag.pointerId !== event.pointerId) return false;
+    const finished = objectDrag;
+    objectDrag = null;
+    try {
+      overlaySvg?.releasePointerCapture?.(event.pointerId);
+    } catch {
+      // Ignore already released capture.
+    }
+    const ghost = objectGhost;
+    if (!ghost) return true;
+    if (objectGhostChanged(ghost, finished)) commitObjectGhost(ghost);
+    else if (ghost.committedRevision === null) objectGhost = null;
+    return true;
+  }
+
+  function cancelObjectDrag(): boolean {
+    if (!objectDrag && !objectGhost) return false;
+    if (objectDrag) {
+      try {
+        overlaySvg?.releasePointerCapture?.(objectDrag.pointerId);
+      } catch {
+        // Ignore already released capture.
+      }
+    }
+    objectDrag = null;
+    objectGhost = null;
+    return true;
+  }
+
+  function nudgeSelectedObject(dxBase: number, dyBase: number): boolean {
+    if (!piece) return false;
+    if (selectedAnnotationId) {
+      const view = annotationViews.find((item) => item.id === selectedAnnotationId);
+      if (!view) return false;
+      app.markNextEvaluationImmediate();
+      editPiece(
+        (draft) => {
+          const annotation = draft.annotations.find((item) => item.id === selectedAnnotationId);
+          if (!annotation) return;
+          annotation.x = cleanNumber(roundClean(view.x + dxBase, 4));
+          annotation.y = cleanNumber(roundClean(view.y + dyBase, 4));
+        },
+        { coalesce: `annotation-nudge:${selectedAnnotationId}` },
+      );
+      return true;
+    }
+    if (selectedHoleId) {
+      const base = holeBasePoints(selectedHoleId);
+      if (base.length === 0) return false;
+      app.markNextEvaluationImmediate();
+      editPiece(
+        (draft) => {
+          const hole = draft.holes.find((item) => item.id === selectedHoleId);
+          if (!hole) return;
+          hole.points = hole.points.map((point, index) =>
+            base[index]
+              ? {
+                  ...point,
+                  x: cleanNumber(roundClean(base[index].x + dxBase, 4)),
+                  y: cleanNumber(roundClean(base[index].y + dyBase, 4)),
+                }
+              : point,
+          );
+        },
+        { coalesce: `hole-nudge:${selectedHoleId}` },
+      );
+      return true;
+    }
+    if (selectedSeamId) {
+      const base = seamBaseNodes(selectedSeamId);
+      if (base.length === 0) return false;
+      app.markNextEvaluationImmediate();
+      editPiece(
+        (draft) => {
+          const seam = (draft.internalSeams ?? []).find((item) => item.id === selectedSeamId);
+          if (!seam) return;
+          seam.nodes = seam.nodes.map((node, index) =>
+            base[index]
+              ? {
+                  ...node,
+                  x: cleanNumber(roundClean(base[index].x + dxBase, 4)),
+                  y: cleanNumber(roundClean(base[index].y + dyBase, 4)),
+                }
+              : node,
+          );
+        },
+        { coalesce: `seam-nudge:${selectedSeamId}` },
+      );
+      return true;
+    }
+    return false;
+  }
+
   // ----------------------------------------------------------- coordinates --
 
   function startPan(event: PointerEvent): void {
@@ -1209,12 +1779,12 @@
   }
 
   function handleBackgroundPointerDown(event: PointerEvent): void {
-    if (event.button === 1) {
+    if (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey))) {
       startPan(event);
       return;
     }
     if (event.button !== 0) return;
-    selectedConnectionId = null;
+    clearOtherSelections();
     if (measureMode) {
       addMeasureAnchor(findMeasureSnap(event.clientX, event.clientY));
       return;
@@ -1264,8 +1834,6 @@
       if (id) selectedPointId = id;
       return;
     }
-    selectedPointId = null;
-    startPan(event);
   }
 
   function flushPendingGhost(): void {
@@ -1288,6 +1856,10 @@
   }
 
   function handlePointPointerDown(event: PointerEvent, pointId: string): void {
+    if (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey))) {
+      startPan(event);
+      return;
+    }
     event.stopPropagation();
     if (event.button !== 0) return;
     flushPendingGhost();
@@ -1298,8 +1870,13 @@
     }
     const point = displayWorldPoints.find((item) => item.id === pointId);
     if (!point) return;
+    clearOtherSelections("point");
     selectedPointId = pointId;
-    selectedConnectionId = null;
+    if (isDoublePointerClick(`point:${pointId}`, event)) {
+      pointDialogId = pointId;
+      event.preventDefault();
+      return;
+    }
     event.preventDefault();
     const currentScale = scale;
     const halfW = stageW / 2 / currentScale - DRAG_EDGE_INSET / currentScale;
@@ -1331,6 +1908,7 @@
       };
       return;
     }
+    if (handleObjectPointerMove(event)) return;
     if (measureMode) {
       measureHover = findMeasureSnap(event.clientX, event.clientY);
       return;
@@ -1348,6 +1926,7 @@
     const nx = roundClean(x, 4);
     const ny = roundClean(y, 4);
     if (!ghost || ghost.pointId !== dragging.pointId || ghost.x !== nx || ghost.y !== ny) {
+      lastPointerClick = null;
       ghost = { pointId: dragging.pointId, x: nx, y: ny, committedRevision: null };
     }
   }
@@ -1393,6 +1972,7 @@
       panning = null;
       return;
     }
+    if (handleObjectPointerUp(event)) return;
     if (!dragging || dragging.pointerId !== event.pointerId) return;
     releasePointerCapture(event);
     const finished = dragging;
@@ -1446,10 +2026,14 @@
 
   function handleWindowKeyDown(event: KeyboardEvent): void {
     if (event.defaultPrevented) return;
-    if (connectionDialogId) {
+    if (connectionDialogId || pointDialogId || annotationDialogId || seamDialogId || holeDialogId) {
       if (event.key === "Escape") {
         event.preventDefault();
         connectionDialogId = null;
+        pointDialogId = null;
+        annotationDialogId = null;
+        seamDialogId = null;
+        holeDialogId = null;
       }
       return;
     }
@@ -1491,6 +2075,7 @@
         ghost = null;
         handled = true;
       }
+      if (cancelObjectDrag()) handled = true;
       if (handled) event.preventDefault();
       return;
     }
@@ -1563,6 +2148,27 @@
         removeConnection(selectedConnectionId);
         return;
       }
+      if (selectedAnnotationId) {
+        event.preventDefault();
+        const id = selectedAnnotationId;
+        selectedAnnotationId = null;
+        removeAnnotation(id);
+        return;
+      }
+      if (selectedHoleId) {
+        event.preventDefault();
+        const id = selectedHoleId;
+        selectedHoleId = null;
+        removeHole(id);
+        return;
+      }
+      if (selectedSeamId) {
+        event.preventDefault();
+        const id = selectedSeamId;
+        selectedSeamId = null;
+        removeInternalSeam(id);
+        return;
+      }
       if (selectedPointId) {
         event.preventDefault();
         removePoint(selectedPointId);
@@ -1578,11 +2184,18 @@
     };
     const direction = directions[key];
     if (direction) {
-      if (!piece || !selectedPointId) return;
-      event.preventDefault();
+      if (!piece) return;
       const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
       const step = baseStep * (event.ctrlKey || event.metaKey ? 0.1 : 1);
-      moveSelectedPointBy(direction[0] * step, direction[1] * step);
+      if (selectedPointId) {
+        event.preventDefault();
+        moveSelectedPointBy(direction[0] * step, direction[1] * step);
+        return;
+      }
+      if (nudgeSelectedObject(direction[0] * step, direction[1] * step)) {
+        event.preventDefault();
+        return;
+      }
       return;
     }
 
@@ -2184,19 +2797,176 @@
               stroke-linejoin="round"
               pointer-events="stroke"
               onpointerdown={(event) => {
+                if (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey))) {
+                  startPan(event);
+                  return;
+                }
                 event.stopPropagation();
                 if (event.button !== 0) return;
+                clearOtherSelections("connection");
                 selectedConnectionId = hit.connectionId;
-                selectedPointId = null;
               }}
               ondblclick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
+                clearOtherSelections("connection");
                 selectedConnectionId = hit.connectionId;
-                selectedPointId = null;
                 connectionDialogId = hit.connectionId;
               }}
             />
+          {/each}
+          {#each annotationViews as annotation (annotation.id)}
+            <g
+              class="annotation-object"
+              class:selected={annotation.selected}
+              transform={`translate(${annotation.sx} ${annotation.sy}) rotate(${annotation.rotation})`}
+            >
+              <rect
+                class="annotation-hit"
+                x={annotation.left}
+                y={annotation.top}
+                width={annotation.widthPx}
+                height={annotation.heightPx}
+                fill="transparent"
+                pointer-events="all"
+                style="cursor:move"
+                onpointerdown={(event) => startAnnotationDrag(event, annotation.id, "move")}
+                ondblclick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  clearOtherSelections("annotation");
+                  selectedAnnotationId = annotation.id;
+                  annotationDialogId = annotation.id;
+                }}
+              ><title>{annotation.text}</title></rect>
+              {#if annotation.selected}
+                <rect
+                  class="object-selection-box"
+                  x={annotation.left}
+                  y={annotation.top}
+                  width={annotation.widthPx}
+                  height={annotation.heightPx}
+                  fill="none"
+                  pointer-events="none"
+                />
+                <line
+                  class="object-selection-handle-line"
+                  x1={annotation.left + annotation.widthPx / 2}
+                  y1={annotation.top}
+                  x2={annotation.left + annotation.widthPx / 2}
+                  y2={annotation.top - 20}
+                  pointer-events="none"
+                />
+                <circle
+                  class="object-rotate-handle"
+                  cx={annotation.left + annotation.widthPx / 2}
+                  cy={annotation.top - 24}
+                  r="5"
+                  pointer-events="all"
+                  onpointerdown={(event) => startAnnotationDrag(event, annotation.id, "rotate")}
+                ><title>Drag to rotate (Shift = free)</title></circle>
+                <rect
+                  class="object-resize-handle"
+                  x={annotation.left + annotation.widthPx - 5}
+                  y={annotation.top + annotation.heightPx - 5}
+                  width="10"
+                  height="10"
+                  pointer-events="all"
+                  onpointerdown={(event) => startAnnotationDrag(event, annotation.id, "resize")}
+                ><title>Drag to resize</title></rect>
+              {/if}
+            </g>
+          {/each}
+          {#each seamViews as seam (seam.id)}
+            {#if seam.points}
+              <g class="internal-seam-object" class:selected={seam.selected}>
+                <polyline
+                  class="object-hit seam-hit"
+                  class:selected={seam.selected}
+                  points={seam.points}
+                  fill="none"
+                  stroke="transparent"
+                  stroke-width="14"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  pointer-events="stroke"
+                  onpointerdown={(event) => startPointsDrag(event, "seam", seam.id, null)}
+                  ondblclick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    clearOtherSelections("seam");
+                    selectedSeamId = seam.id;
+                    seamDialogId = seam.id;
+                  }}
+                />
+                {#if seam.selected}
+                  <polyline class="object-selection-line" points={seam.points} fill="none" pointer-events="none" />
+                {/if}
+                {#each seam.nodes as node (node.index)}
+                  <circle
+                    class="seam-node-handle"
+                    class:selected={seam.selected}
+                    cx={node.sx}
+                    cy={node.sy}
+                    r={seam.selected ? 5 : 3.5}
+                    pointer-events="all"
+                    onpointerdown={(event) => startPointsDrag(event, "seam", seam.id, node.index)}
+                    ondblclick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      clearOtherSelections("seam");
+                      selectedSeamId = seam.id;
+                      seamDialogId = seam.id;
+                    }}
+                  ><title>{seam.label} · node {node.index + 1}</title></circle>
+                {/each}
+              </g>
+            {/if}
+          {/each}
+          {#each holeViews as hole (hole.id)}
+            {#if hole.points}
+              <g class="hole-object" class:selected={hole.selected}>
+                <polygon
+                  class="object-hit hole-hit"
+                  class:selected={hole.selected}
+                  points={hole.points}
+                  fill="none"
+                  stroke="transparent"
+                  stroke-width="14"
+                  stroke-linejoin="round"
+                  pointer-events="stroke"
+                  onpointerdown={(event) => startPointsDrag(event, "hole", hole.id, null)}
+                  ondblclick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    clearOtherSelections("hole");
+                    selectedHoleId = hole.id;
+                    holeDialogId = hole.id;
+                  }}
+                />
+                {#if hole.selected}
+                  <polygon class="object-selection-line" points={hole.points} fill="none" pointer-events="none" />
+                {/if}
+                {#each hole.nodes as node (node.index)}
+                  <circle
+                    class="hole-node-handle"
+                    class:selected={hole.selected}
+                    cx={node.sx}
+                    cy={node.sy}
+                    r={hole.selected ? 5 : 3.5}
+                    pointer-events="all"
+                    onpointerdown={(event) => startPointsDrag(event, "hole", hole.id, node.index)}
+                    ondblclick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      clearOtherSelections("hole");
+                      selectedHoleId = hole.id;
+                      holeDialogId = hole.id;
+                    }}
+                  ><title>{hole.label} · point {node.index + 1}</title></circle>
+                {/each}
+              </g>
+            {/if}
           {/each}
           {#if seamDraftViews.length > 0}
             <g class="seam-draft" pointer-events="none">
@@ -2219,6 +2989,13 @@
               opacity={point.isGhosted ? 0.45 : 1}
               transform={`translate(${point.sx} ${point.sy})`}
               onpointerdown={(event) => handlePointPointerDown(event, point.id)}
+              ondblclick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                clearOtherSelections("point");
+                selectedPointId = point.id;
+                pointDialogId = point.id;
+              }}
             >
               <title>{point.name}: ({point.x.toFixed(2)}, {point.y.toFixed(2)}) {baseUnit}</title>
               {#if point.isSelected}
@@ -2396,7 +3173,7 @@
             {:else if addPointMode}
               Add point mode: click empty canvas to add points · Esc stops
             {:else}
-              drag empty canvas (or middle mouse) to pan · wheel to zoom · y grows downward · {#if showGrid}grid {gridStep} {baseUnit} · {/if}arrows move selected point ({baseUnit}) · points: start green, last amber, active red
+              Ctrl/Cmd + drag empty canvas (or middle mouse) to pan · wheel to zoom · double-click point, seam, hole, text or connection to edit · y grows downward · {#if showGrid}grid {gridStep} {baseUnit} · {/if}arrows move selected object ({baseUnit}) · points: start green, last amber, active red
             {/if}
           </div>
         {/if}
@@ -3084,12 +3861,224 @@
   </aside>
 </div>
 
+{#if piece && pointDialog}
+  <div
+    class="modal-backdrop"
+    role="presentation"
+    onclick={(event) => {
+      if (event.target === event.currentTarget && event.detail <= 1) pointDialogId = null;
+    }}
+  >
+    <div class="modal connection-modal" role="dialog" aria-modal="true" aria-label={`Edit point ${pointDialog.name}`}>
+      <div class="modal-head">
+        <h2>Point {pointDialog.name || "(unnamed)"}</h2>
+        <button class="btn ghost" onclick={() => (pointDialogId = null)} aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="grid3">
+          <div class="field">
+            <label>Name</label>
+            <input class="mono" aria-label="Dialog point name" value={pointDialog.name} oninput={(event) => patchPoint(pointDialog.id, { name: event.currentTarget.value }, "name")} />
+          </div>
+          <div class="field">
+            <label>X ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog point x" data-step="grid" value={pointDialog.x} oninput={(event) => patchPoint(pointDialog.id, { x: event.currentTarget.value }, "x")} />
+          </div>
+          <div class="field">
+            <label>Y ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog point y" data-step="grid" value={pointDialog.y} oninput={(event) => patchPoint(pointDialog.id, { y: event.currentTarget.value }, "y")} />
+          </div>
+        </div>
+        <div class="row wrap mt">
+          <button
+            class="btn small"
+            class:primary={piece.start.pointId === pointDialog.id}
+            disabled={piece.start.pointId === pointDialog.id}
+            onclick={() => patchStart({ pointId: pointDialog.id }, "pointId")}
+          >Use as start point</button>
+          <button class="btn small danger" onclick={() => { const id = pointDialog.id; pointDialogId = null; removePoint(id); }}>Delete point</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" onclick={() => (pointDialogId = null)}>Close</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if piece && annotationDialog}
+  <div
+    class="modal-backdrop"
+    role="presentation"
+    onclick={(event) => {
+      if (event.target === event.currentTarget && event.detail <= 1) annotationDialogId = null;
+    }}
+  >
+    <div class="modal connection-modal" role="dialog" aria-modal="true" aria-label="Edit annotation">
+      <div class="modal-head">
+        <h2>Annotation</h2>
+        <button class="btn ghost" onclick={() => (annotationDialogId = null)} aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="row wrap">
+          <input class="grow" aria-label="Dialog annotation text" placeholder="text" value={annotationDialog.text} oninput={(event) => patchAnnotation(annotationDialog.id, { text: event.currentTarget.value }, "text")} />
+          <input type="color" style="width:38px; padding:1px" aria-label="Dialog annotation color" value={annotationDialog.color} oninput={(event) => patchAnnotation(annotationDialog.id, { color: event.currentTarget.value }, "color")} />
+        </div>
+        <div class="grid3 mt">
+          <div class="field">
+            <label>X ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog annotation x" data-step="grid" value={annotationDialog.x} oninput={(event) => patchAnnotation(annotationDialog.id, { x: event.currentTarget.value }, "x")} />
+          </div>
+          <div class="field">
+            <label>Y ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog annotation y" data-step="grid" value={annotationDialog.y} oninput={(event) => patchAnnotation(annotationDialog.id, { y: event.currentTarget.value }, "y")} />
+          </div>
+          <div class="field">
+            <label>Size ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog annotation size" data-step="grid" value={annotationDialog.size} oninput={(event) => patchAnnotation(annotationDialog.id, { size: event.currentTarget.value }, "size")} />
+          </div>
+        </div>
+        <div class="grid3 mt">
+          <div class="field">
+            <label>Rotation (deg)</label>
+            <input class="mono" aria-label="Dialog annotation rotation" data-step="1" value={annotationDialog.rotation} oninput={(event) => patchAnnotation(annotationDialog.id, { rotation: event.currentTarget.value }, "rotation")} />
+          </div>
+          <div class="field">
+            <label>Anchor</label>
+            <HintSelect
+              value={annotationDialog.anchor}
+              options={ANCHOR_OPTIONS}
+              ariaLabel="Dialog annotation anchor"
+              onChange={(value) => patchAnnotation(annotationDialog.id, { anchor: value }, "anchor")}
+            />
+          </div>
+          <div class="field">
+            <span class="field-label">Actions</span>
+            <button class="btn small danger" onclick={() => { const id = annotationDialog.id; annotationDialogId = null; selectedAnnotationId = null; removeAnnotation(id); }}>Delete annotation</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" onclick={() => (annotationDialogId = null)}>Close</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if piece && seamDialog}
+  <div
+    class="modal-backdrop"
+    role="presentation"
+    onclick={(event) => {
+      if (event.target === event.currentTarget && event.detail <= 1) seamDialogId = null;
+    }}
+  >
+    <div class="modal connection-modal" role="dialog" aria-modal="true" aria-label="Edit internal seam">
+      <div class="modal-head">
+        <h2>Internal seam {seamDialog.label || seamDialogIndex + 1}</h2>
+        <button class="btn ghost" onclick={() => (seamDialogId = null)} aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <InternalSeamEditor
+          seam={seamDialog}
+          index={seamDialogIndex}
+          {baseUnit}
+          onChange={patchInternalSeam}
+          onRemove={(id) => {
+            seamDialogId = null;
+            if (selectedSeamId === id) selectedSeamId = null;
+            removeInternalSeam(id);
+          }}
+        />
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" onclick={() => (seamDialogId = null)}>Close</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if piece && holeDialog}
+  <div
+    class="modal-backdrop"
+    role="presentation"
+    onclick={(event) => {
+      if (event.target === event.currentTarget && event.detail <= 1) holeDialogId = null;
+    }}
+  >
+    <div class="modal connection-modal" role="dialog" aria-modal="true" aria-label="Edit hole">
+      <div class="modal-head">
+        <h2>{holeDialog.label || "Hole"} · {holeDialog.kind}</h2>
+        <button class="btn ghost" onclick={() => (holeDialogId = null)} aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="grid2">
+          <div class="field">
+            <label>Label</label>
+            <input aria-label="Dialog hole label" value={holeDialog.label} placeholder="optional" oninput={(event) => patchHole(holeDialog.id, { label: event.currentTarget.value }, "label")} />
+          </div>
+          <div class="field">
+            <label>Contour kind</label>
+            <HintSelect
+              value={holeDialog.kind}
+              options={HOLE_KIND_OPTIONS}
+              ariaLabel="Dialog contour kind"
+              onChange={(value) => changeHoleKind(holeDialog.id, value as "polygon" | "piece")}
+            />
+          </div>
+        </div>
+        {#if holeDialog.kind === "piece"}
+          <div class="field mt">
+            <label>Closed contour piece</label>
+            <select aria-label="Dialog hole piece" value={holeDialog.pieceId ?? ""} onchange={(event) => patchHole(holeDialog.id, { pieceId: event.currentTarget.value || null }, "pieceId")}>
+              <option value="">— choose definition —</option>
+              {#each app.project.pieces as other (other.id)}
+                {#if other.id !== piece.id}
+                  <option value={other.id}>{other.label || other.name} ({other.name})</option>
+                {/if}
+              {/each}
+            </select>
+          </div>
+        {/if}
+        <div class="grid2 mt">
+          <div class="field">
+            <label>Allowance override ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog hole allowance" data-step="grid" placeholder="use contour" value={holeDialog.allowance} oninput={(event) => patchHole(holeDialog.id, { allowance: event.currentTarget.value }, "allowance")} />
+          </div>
+          <div class="field">
+            <label>Join style override</label>
+            <HintSelect
+              value={holeDialog.joinStyle}
+              options={HOLE_JOIN_STYLE_OPTIONS}
+              ariaLabel="Dialog join style override"
+              onChange={(value) => patchHole(holeDialog.id, { joinStyle: value as HoleDef["joinStyle"] }, "joinStyle")}
+            />
+          </div>
+        </div>
+        <div class="field mt">
+          <label>Miter limit override</label>
+          <input class="mono" aria-label="Dialog hole miter limit" data-step="0.1" placeholder="inherit" value={holeDialog.miterLimit} oninput={(event) => patchHole(holeDialog.id, { miterLimit: event.currentTarget.value }, "miterLimit")} />
+        </div>
+        {#if holeDialog.kind === "polygon"}
+          <div class="muted tiny mt">Drag the polygon points on the canvas to reshape or move the hole. Press Delete to remove the selected hole.</div>
+        {/if}
+        <div class="row mt">
+          <button class="btn small danger" onclick={() => { const id = holeDialog.id; holeDialogId = null; selectedHoleId = null; removeHole(id); }}>Delete hole</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" onclick={() => (holeDialogId = null)}>Close</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 {#if piece && dialogConnection && dialogIndex >= 0}
   <div
     class="modal-backdrop"
     role="presentation"
     onclick={(event) => {
-      if (event.target === event.currentTarget) connectionDialogId = null;
+      if (event.target === event.currentTarget && event.detail <= 1) connectionDialogId = null;
     }}
   >
     <div class="modal connection-modal" role="dialog" aria-modal="true" aria-label={`Edit ${dialogTitle}`}>

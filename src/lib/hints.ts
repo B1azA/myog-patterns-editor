@@ -126,7 +126,7 @@ export const HINTS: Record<string, string> = {
   Size: "Text size in project units (height of the annotation glyphs).",
   Rotation: "Rotation angle in degrees, clockwise-positive.",
   Anchor: "Which part of the text sits at the insertion point: start (left), middle, or end (right).",
-  annotationText: "Single-line annotation text drawn in final piece coordinates after operations.",
+  annotationText: "Single-line annotation text drawn in final piece coordinates after operations. Select it on the canvas to move/rotate/resize it, or double-click it to edit its text.",
   annotationColor: "Color of the annotation text in the preview and exports.",
 
   // Seam matching
@@ -187,6 +187,7 @@ export const HINTS: Record<string, string> = {
   grid: "Show or hide the canvas grid. Independent of snapping.",
   snap: "Snap point/placement coordinates to the grid step while dragging.",
   "Grid step": "Grid spacing and body nudge step in project units. Ctrl/Cmd + arrow uses one tenth of this step.",
+  panCanvas: "Hold Ctrl/Cmd and drag with the left mouse button to pan the canvas (middle mouse drag also pans). Plain left-drag no longer moves the view.",
   "Zoom out": "Zoom out the canvas.",
   "Zoom in": "Zoom in the canvas.",
   "Fit piece": "Fit the piece into the canvas (F).",

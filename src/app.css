@@ -1598,6 +1598,83 @@ details.section > .section-body {
   max-width: 640px;
 }
 
+.object-hit,
+.annotation-hit {
+  cursor: pointer;
+}
+
+.object-hit:hover {
+  stroke: var(--ghost-stroke) !important;
+  stroke-opacity: 0.28;
+}
+
+.object-hit.selected {
+  stroke: var(--ghost-stroke) !important;
+  stroke-opacity: 0.22;
+}
+
+.object-selection-box,
+.object-selection-line {
+  stroke: var(--ghost-stroke);
+  stroke-width: 1.8;
+  stroke-dasharray: 5 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.object-selection-handle-line {
+  stroke: var(--ghost-stroke);
+  stroke-width: 1.5;
+}
+
+.object-rotate-handle,
+.object-resize-handle {
+  fill: var(--handle-fill);
+  stroke: var(--ghost-stroke);
+  stroke-width: 2;
+}
+
+.object-rotate-handle {
+  cursor: grab;
+}
+
+.object-rotate-handle:active {
+  cursor: grabbing;
+}
+
+.object-resize-handle {
+  cursor: nwse-resize;
+}
+
+.seam-node-handle,
+.hole-node-handle {
+  fill: var(--handle-fill);
+  stroke: var(--placement-accent);
+  stroke-width: 1.8;
+  cursor: move;
+}
+
+.seam-node-handle:hover,
+.hole-node-handle:hover,
+.seam-node-handle.selected,
+.hole-node-handle.selected {
+  fill: var(--ghost-fill);
+  stroke: var(--ghost-stroke);
+  stroke-width: 2.4;
+}
+
+.svg-stage > svg.overlay.pointer .object-hit,
+.svg-stage > svg.overlay.pointer .annotation-hit,
+.svg-stage > svg.overlay.pointer .seam-node-handle,
+.svg-stage > svg.overlay.pointer .hole-node-handle,
+.svg-stage > svg.overlay.measuring .object-hit,
+.svg-stage > svg.overlay.measuring .annotation-hit,
+.svg-stage > svg.overlay.measuring .seam-node-handle,
+.svg-stage > svg.overlay.measuring .hole-node-handle {
+  pointer-events: none !important;
+}
+
 .modal-body .connection-editor {
   border: 0;
   padding: 0;

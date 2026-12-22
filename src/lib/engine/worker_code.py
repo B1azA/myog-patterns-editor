@@ -1080,6 +1080,7 @@ def _build_piece_spec(
 
     # Internal seams (sewing/attachment guides drawn inside the piece)
     internal_seams_spec = []
+    internal_seam_nodes_mm = []
     if not shape_only:
         _seam_kinds = {"line", "polyline", "spline", "arc", "arc3", "parabola", "catenary"}
         _seam_required = {"line": 2, "arc": 2, "parabola": 2, "catenary": 2, "arc3": 3}
@@ -1201,6 +1202,7 @@ def _build_piece_spec(
                     seam_notches.append(
                         {"at": None, "distance": value, "label": _label(notch.get("label", ""))}
                     )
+            internal_seam_nodes_mm.append([[float(nx), float(ny)] for nx, ny in seam_nodes_spec])
             internal_seams_spec.append(
                 {
                     "kind": seam_kind,
@@ -1213,6 +1215,7 @@ def _build_piece_spec(
 
     # Holes
     holes_spec = []
+    hole_polygon_points_mm = []
     if not shape_only:
         for index, hole in enumerate(piece.get("holes", [])):
             hpath = _sub(prefix, f"holes[{index}]")
@@ -1240,6 +1243,7 @@ def _build_piece_spec(
                     )
                     polygon.append([x_mm, y_mm])
                 contour = {"kind": "polygon", "points": polygon}
+                hole_polygon_points_mm.append([[float(x), float(y)] for x, y in polygon])
             elif kind == "piece":
                 target_id = hole.get("pieceId")
                 if not target_id:
@@ -1275,6 +1279,7 @@ def _build_piece_spec(
                     _nested=True,
                 )
                 contour = {"kind": "piece", "spec": nested_spec}
+                hole_polygon_points_mm.append(None)
             else:
                 raise EditorError(
                     "Hole kind must be polygon or piece",
@@ -1590,7 +1595,11 @@ def _build_piece_spec(
         "operations": operations_spec,
         "annotations": annotations_spec,
     }
-    return spec, {"points": raw_points}
+    return spec, {
+        "points": raw_points,
+        "internal_seam_nodes_mm": internal_seam_nodes_mm,
+        "hole_polygon_points_mm": hole_polygon_points_mm,
+    }
 
 
 def _build_piece(ctx: _ProjectEvaluator, piece: dict):
@@ -1740,16 +1749,72 @@ def _points_in_base(project: dict, raw_points: list[dict]) -> list[dict]:
     ]
 
 
-def _internal_seams_json(result) -> list[dict]:
-    return [
-        {
-            "index": seam.index,
-            "label": seam.label,
-            "kind": seam.kind,
-            "lengthMm": float(seam.length),
-        }
-        for seam in getattr(result, "internal_seams", [])
-    ]
+def _internal_seams_json(project: dict, result, info: dict) -> list[dict]:
+    mp.set_units(project["unit"])
+    nodes_by_index = info.get("internal_seam_nodes_mm") or []
+    entries = []
+    for seam in getattr(result, "internal_seams", []):
+        raw_nodes = nodes_by_index[seam.index] if seam.index < len(nodes_by_index) else []
+        entries.append(
+            {
+                "index": seam.index,
+                "label": seam.label,
+                "kind": seam.kind,
+                "lengthMm": float(seam.length),
+                "nodes": [
+                    {
+                        "x": float(mp.from_mm(float(x))),
+                        "y": float(mp.from_mm(float(y))),
+                    }
+                    for x, y in raw_nodes
+                ],
+            }
+        )
+    return entries
+
+
+def _annotations_json(project: dict, result) -> list[dict]:
+    mp.set_units(project["unit"])
+    entries = []
+    for index, ann in enumerate(getattr(result, "annotations", [])):
+        entries.append(
+            {
+                "index": index,
+                "text": ann.text,
+                "x": float(mp.from_mm(float(ann.point[0]))),
+                "y": float(mp.from_mm(float(ann.point[1]))),
+                "size": float(mp.from_mm(float(ann.size))),
+                "rotation": float(ann.rotation),
+                "anchor": ann.anchor,
+                "color": ann.color,
+            }
+        )
+    return entries
+
+
+def _holes_json(project: dict, piece: dict, result, info: dict) -> list[dict]:
+    mp.set_units(project["unit"])
+    raw_polygons = info.get("hole_polygon_points_mm") or []
+    definitions = piece.get("holes", [])
+    entries = []
+    for index, hole in enumerate(getattr(result, "holes", [])):
+        raw = raw_polygons[index] if index < len(raw_polygons) else None
+        definition = definitions[index] if index < len(definitions) else {}
+        entries.append(
+            {
+                "index": index,
+                "label": hole.label,
+                "kind": definition.get("kind", "polygon"),
+                "polygonPoints": [
+                    {
+                        "x": float(mp.from_mm(float(x))),
+                        "y": float(mp.from_mm(float(y))),
+                    }
+                    for x, y in (raw or [])
+                ],
+            }
+        )
+    return entries
 
 
 def _measure_paths_json(project: dict, result) -> list[dict]:
@@ -1801,6 +1866,8 @@ def _evaluate_piece(ctx: _ProjectEvaluator, project: dict, piece: dict) -> dict:
             "evaluatedPoints": _points_in_base(project, raw_points),
             "edges": [],
             "internalSeams": [],
+            "holes": [],
+            "annotations": [],
             "measurePaths": [],
         }
     edges = _edges_json(result)
@@ -1833,7 +1900,9 @@ def _evaluate_piece(ctx: _ProjectEvaluator, project: dict, piece: dict) -> dict:
         "quantity": int(result.quantity),
         "grainline": result.grainline,
         "edges": edges,
-        "internalSeams": _internal_seams_json(result),
+        "internalSeams": _internal_seams_json(project, result, info),
+        "holes": _holes_json(project, piece, result, info),
+        "annotations": _annotations_json(project, result),
         "measurePaths": _measure_paths_json(project, result),
         "metadata": {
             "label": result.label,

@@ -23,7 +23,7 @@ settings, metadata and optional holes, operations and annotations.
 
 | Action | How |
 | --- | --- |
-| Pan | Drag empty canvas or middle mouse button |
+| Pan | `Ctrl/Cmd` + left-drag empty canvas (or over objects), or middle mouse drag |
 | Zoom | Mouse wheel around cursor, toolbar `−`/`+`, `+`/`-` keys |
 | Fit view | Toolbar **Fit** or `F` |
 | Grid | Checkbox **grid** or `G` |
@@ -32,13 +32,19 @@ settings, metadata and optional holes, operations and annotations.
 | Select point | Click its handle |
 | Move point | Drag handle; arrow keys move by grid step, `Ctrl/Cmd` + arrows by 1/10; or edit X/Y expressions |
 | Select edge | Click its line in the canvas |
-| Delete | `Delete`/`Backspace` removes the selected unused point or selected connection |
-| Edit edge in dialog | Double-click an edge; `Esc` or backdrop closes |
+| Select annotation | Click the text box; drag to move, use the round handle to rotate and corner handle to resize |
+| Select internal seam / hole | Click its line or one of its node handles; drag a node or the whole curve |
+| Delete | `Delete`/`Backspace` removes the selected unused point, connection, annotation, internal seam or hole |
+| Edit object in dialog | Double-click a point, connection, annotation, internal seam or hole; `Esc` or backdrop closes |
 | Undo / Redo | `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` |
 
-While dragging a point, a red/blue **ghost** shows the new position immediately
-and commits one undo step on release (or after a short pause for arrow nudges).
-`Esc` cancels an uncommitted gesture.
+While dragging a point, annotation, internal seam node/curve or hole node/hole,
+a ghost shows the new position immediately and commits one undo step on release
+(or after a short pause for arrow nudges). `Esc` cancels an uncommitted gesture.
+Plain left-drag on empty canvas no longer pans the view – hold `Ctrl/Cmd` (or
+use the middle mouse button) so dragging an object never moves the canvas by
+accident. Arrow keys move the selected annotation, seam or hole by the grid
+step (`Ctrl/Cmd` = 1/10).
 
 ### Adding points and connections
 

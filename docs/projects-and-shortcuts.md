@@ -9,7 +9,7 @@ The editor stores a project as a JSON file with extension `.myogproj`
 - global variables;
 - piece definitions (points, expressions, start point, connections, folds,
   holes, operations, annotations, settings and metadata);
-- sheet title, settings, print options and instances;
+- one or more sheets, each with title, size, settings, print options and instances;
 - fabric rolls and placements;
 - seam checks.
 
@@ -69,6 +69,7 @@ stepping behaviour).
 | `+` / `=` | Zoom in |
 | `-` | Zoom out |
 | `F` | Fit view |
+| `Ctrl/Cmd` + left-drag | Pan canvas (or middle mouse drag) |
 | `G` | Toggle grid |
 | `S` | Toggle snapping |
 | `[` / `]` | Select previous / next item |
@@ -88,8 +89,8 @@ stepping behaviour).
 | `Shift+N` | New blank piece |
 | `Shift+D` | Duplicate selected piece |
 | `Shift+A` | Add free annotation |
-| Double-click | Edit a connection's parameters |
-| `Delete` / `Backspace` | Delete selected point (unused only) or connection |
+| Double-click | Edit point, connection, annotation, internal seam or hole |
+| `Delete` / `Backspace` | Delete selected point (unused only), connection, annotation, seam or hole |
 
 ### Sheet and Fabric
 

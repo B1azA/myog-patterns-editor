@@ -45,6 +45,11 @@ Each card in **Internal seams** offers:
 | **Nodes** | Ordered `x` / `y` expressions in project units. Polyline/spline accept arbitrary node counts (**+ Node**, reorder `↑`/`↓`, remove `✕`); fixed types show the required count. |
 | **Notches on this seam** | Optional notch marks along the seam (fraction 0–1 or distance in base units, with a label). They are drawn as ticks across the line and can be added by seam matching. |
 
+On the canvas, click an internal seam or a node handle to select it, drag a
+handle to move one node, drag the seam line to move the whole seam, and
+double-click the seam or a node to open its editor dialog. Arrow keys nudge the
+selected seam (`Ctrl/Cmd` = 1/10 of the grid step) and `Delete` removes it.
+
 Nodes support variables, arithmetic expressions, point references such as
 `[1].x`, `'OtherPiece'[2].y`, and piece length calls such as `(1, 2, A)` or
 `'OtherPiece'(1, 2, A)`, like other numeric fields in the Piece inspector.

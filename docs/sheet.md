@@ -49,6 +49,10 @@ Open **Sheet size** in the right panel:
   - **Rotation** – degrees clockwise;
   - **Mirror → horizontal** – mirrors the piece about its bounding-box centre;
   - preset buttons **0° / 90° / 180° / 270°**.
+- Hold `Ctrl/Cmd` while left-dragging (or use the middle mouse button) to pan
+  the canvas; plain left-drag on empty canvas does not pan.
+- Double-click a placed piece on the canvas to open its quick menu (X/Y,
+  rotation, mirror, duplicate, remove, open piece definition).
 - Drag a piece on the sheet to move it. With an instance selected, drag the
   round handle above the piece to rotate (15° snap; hold `Shift` for free
   rotation).

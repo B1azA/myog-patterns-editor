@@ -30,6 +30,10 @@ tracks consumption and utilization.
 
 ## Placements
 
+Double-click a placed piece on the canvas to open its quick actions (X/Y,
+rotation, mirror, remove, open piece definition). Use `Ctrl/Cmd` + left-drag
+(or middle mouse drag) to pan the roll canvas.
+
 Select a placement card on the right to edit it:
 
 | Field | Meaning |
