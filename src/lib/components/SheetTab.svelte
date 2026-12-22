@@ -6,13 +6,17 @@
   import * as mut from "../project/mutations";
   import { buildScreenGrid, clampValue } from "../canvas/grid";
   import { buildRotationGhostShape } from "../canvas/shape";
-  import { formatArea, formatLength, formatPercent, roundClean, unitFactor } from "../units";
+  import { cleanNumber, formatArea, formatLength, formatPercent, roundClean, unitFactor } from "../units";
   import { SHEET_PRESETS, presetDimensions, sheetSizeLabel } from "../sheetSize";
   import type {
     EvalError,
     PrintSettings,
     SheetEval,
     SheetPlacementEval,
+    NoteListStyle,
+    NoteStyle,
+    NoteStyleOverride,
+    SheetNotePlacement,
     SheetSettings,
     SheetSize,
     SheetState,
@@ -52,6 +56,23 @@
   let tiledPages = $state<TiledPageEval[] | null>(null);
   let tiledBusy = $state(false);
   let instanceDialogId = $state<string | null>(null);
+  let noteDialogId = $state<string | null>(null);
+  let noteGhost = $state<{
+    placementId: string;
+    x: number;
+    y: number;
+    rotation: number;
+    committedRevision: number | null;
+  } | null>(null);
+  let noteDrag = $state<{
+    placementId: string;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+    rotation: number;
+  } | null>(null);
 
   let snapToGrid = $state(false);
   let showGrid = $state(true);
@@ -112,7 +133,22 @@
   const sheets = $derived(app.project.sheets);
   const sheet = $derived(app.activeSheet);
   const instances = $derived(sheet.instances);
+  const notePlacements = $derived(sheet.notePlacements ?? []);
   const selectedInstance = $derived(instances.find((item) => item.id === app.ui.selectedInstanceId) ?? null);
+  const selectedNotePlacement = $derived(
+    notePlacements.find((item) => item.id === app.ui.selectedNotePlacementId) ?? null,
+  );
+  const dialogNotePlacement = $derived(notePlacements.find((item) => item.id === noteDialogId) ?? null);
+  const dialogNoteDef = $derived(
+    dialogNotePlacement
+      ? (app.project.notes.find((item) => item.id === dialogNotePlacement.noteId) ?? null)
+      : null,
+  );
+  const dialogNoteStyle = $derived(
+    dialogNotePlacement && dialogNoteDef
+      ? { ...dialogNoteDef.style, ...dialogNotePlacement.style }
+      : null,
+  );
   const selectedPlacement = $derived(evalData?.placements.find((item) => item.instanceId === app.ui.selectedInstanceId) ?? null);
   const dialogInstance = $derived(instances.find((item) => item.id === instanceDialogId) ?? null);
   const dialogInstancePiece = $derived(
@@ -202,6 +238,47 @@
     });
   });
 
+  const notePlacementViews = $derived.by(() => {
+    const origin = evalData?.contentOriginMm ?? [0, 0];
+    return (evalData?.notePlacements ?? []).map((placement) => {
+      const def = notePlacements.find((item) => item.id === placement.id);
+      const noteDef = def ? app.project.notes.find((item) => item.id === def.noteId) : null;
+      const ghosted = noteGhost?.placementId === placement.id;
+      const anchorXMm = ghosted ? origin[0] + noteGhost!.x * baseFactor : placement.anchorXMm;
+      const anchorYMm = ghosted ? origin[1] + noteGhost!.y * baseFactor : placement.anchorYMm;
+      const worldX = anchorXMm - origin[0];
+      const worldY = anchorYMm - origin[1];
+      return {
+        id: placement.id,
+        noteId: placement.noteId,
+        label: noteDef?.title || placement.label || "Note",
+        sx: worldToScreenX(worldX),
+        sy: worldToScreenY(worldY),
+        sw: placement.widthMm * view.zoom,
+        sh: placement.heightMm * view.zoom,
+        rotation: ghosted ? noteGhost!.rotation : placement.rotation,
+        ghosted,
+      };
+    });
+  });
+
+  const noteGhostView = $derived.by(() => {
+    const ghost = noteGhost;
+    if (!ghost) return null;
+    const evalPlacement = evalData?.notePlacements?.find((item) => item.id === ghost.placementId);
+    const def = notePlacements.find((item) => item.id === ghost.placementId);
+    if (!evalPlacement || !def) return null;
+    const noteDef = app.project.notes.find((item) => item.id === def.noteId);
+    return {
+      sx: worldToScreenX(ghost.x * baseFactor),
+      sy: worldToScreenY(ghost.y * baseFactor),
+      sw: evalPlacement.widthMm * view.zoom,
+      sh: evalPlacement.heightMm * view.zoom,
+      rotation: ghost.rotation,
+      label: noteDef?.title || evalPlacement.label || "Note",
+    };
+  });
+
   const ghostView = $derived.by(() => {
     if (!ghost) return null;
     const placement = evalData?.placements.find((item) => item.instanceId === ghost!.instanceId);
@@ -265,6 +342,9 @@
     if (ghost && ghost.committedRevision !== null && revision >= ghost.committedRevision) {
       ghost = null;
     }
+    if (noteGhost && noteGhost.committedRevision !== null && revision >= noteGhost.committedRevision) {
+      noteGhost = null;
+    }
   });
 
   $effect(() => {
@@ -277,6 +357,10 @@
     lastValidInfo = null;
     ghost = null;
     drag = null;
+    noteGhost = null;
+    noteDrag = null;
+    noteDialogId = null;
+    instanceDialogId = null;
     panning = null;
     guides = { x: null, y: null };
     needsFit = true;
@@ -478,6 +562,162 @@
         Object.assign(target.print, patch);
       },
       raw ? {} : { coalesce: `sheet-print:${key}` },
+    );
+  }
+
+  function effectiveNoteStyle(placement: SheetNotePlacement): NoteStyle | null {
+    const noteDef = app.project.notes.find((item) => item.id === placement.noteId);
+    if (!noteDef) return null;
+    return { ...noteDef.style, ...placement.style } as NoteStyle;
+  }
+
+  function addNotePlacement(noteId: string): void {
+    if (!noteId) return;
+    const hasPieces = (evalData?.placements.length ?? 0) > 0;
+    const hasNotes = (evalData?.notePlacements?.length ?? 0) > 0;
+    let y = 0;
+    if (evalData && (hasPieces || hasNotes)) {
+      const maxBottom = Math.max(
+        0,
+        ...evalData.placements.map((item) => item.highMm[1]),
+        ...(evalData.notePlacements ?? []).map((item) => item.anchorYMm + item.heightMm),
+      );
+      y =
+        sheet.size.mode === "fixed"
+          ? Math.max(0, maxBottom / baseFactor + gridStep * 2)
+          : Math.max(0, (maxBottom - evalData.marginMm) / baseFactor + gridStep * 2);
+    }
+    const placement = mut.createSheetNotePlacement(noteId, 0, roundClean(y, 4));
+    fitOnNextEval = true;
+    editActiveSheet((target) => {
+      target.notePlacements.push(placement);
+    });
+    app.selectNotePlacement(placement.id);
+    const noteDef = app.project.notes.find((item) => item.id === noteId);
+    app.notify(`Added note “${noteDef?.title || "List"}” to the sheet.`, "success");
+  }
+
+  function patchNotePlacement(id: string, patch: Partial<SheetNotePlacement>, key: string): void {
+    editActiveSheet(
+      (target) => {
+        const placement = target.notePlacements.find((item) => item.id === id);
+        if (placement) Object.assign(placement, patch);
+      },
+      { coalesce: `sheet-note:${id}:${key}` },
+    );
+  }
+
+  function setNoteNumber(id: string, field: "x" | "y" | "rotation", value: string): void {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return;
+    patchNotePlacement(id, { [field]: roundClean(parsed, 6) }, field);
+  }
+
+  function patchNoteStyleOverride(
+    id: string,
+    patch: Partial<NoteStyleOverride>,
+    key: string,
+    raw = false,
+  ): void {
+    editActiveSheet(
+      (target) => {
+        const placement = target.notePlacements.find((item) => item.id === id);
+        if (placement) placement.style = { ...placement.style, ...patch };
+      },
+      raw ? {} : { coalesce: `sheet-note-style:${id}:${key}` },
+    );
+  }
+
+  function setNoteStyleNumber(id: string, field: "fontSize" | "width" | "lineHeight", value: string): void {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    patchNoteStyleOverride(id, { [field]: parsed }, field);
+  }
+
+  function resetNoteStyle(id: string): void {
+    editActiveSheet(
+      (target) => {
+        const placement = target.notePlacements.find((item) => item.id === id);
+        if (placement) placement.style = {};
+      },
+      {},
+    );
+  }
+
+  function removeNotePlacement(id: string): void {
+    const list = notePlacements;
+    const index = list.findIndex((item) => item.id === id);
+    editActiveSheet((target) => {
+      target.notePlacements = target.notePlacements.filter((item) => item.id !== id);
+    });
+    if (noteGhost?.placementId === id) noteGhost = null;
+    if (noteDrag?.placementId === id) noteDrag = null;
+    const remaining = app.activeSheet.notePlacements;
+    app.selectNotePlacement(remaining[Math.min(index, remaining.length - 1)]?.id ?? null);
+  }
+
+  function startNoteMove(event: PointerEvent, placementId: string): void {
+    if (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey))) {
+      startPan(event);
+      return;
+    }
+    event.stopPropagation();
+    if (event.button !== 0) return;
+    flushPendingGhost();
+    app.selectNotePlacement(placementId);
+    const placement = notePlacements.find((item) => item.id === placementId);
+    if (!placement || !evalData) return;
+    if (isDoublePointerClick(`note:${placementId}`, event)) {
+      noteDialogId = placementId;
+      event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    noteDrag = {
+      placementId,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startX: placement.x,
+      startY: placement.y,
+      rotation: placement.rotation,
+    };
+    noteGhost = {
+      placementId,
+      x: placement.x,
+      y: placement.y,
+      rotation: placement.rotation,
+      committedRevision: null,
+    };
+    overlaySvg?.setPointerCapture?.(event.pointerId);
+  }
+
+  function commitNoteGhost(ghost: NonNullable<typeof noteGhost>): void {
+    const x = roundClean(ghost.x, 4);
+    const y = roundClean(ghost.y, 4);
+    immediateEvalNext = true;
+    editActiveSheet((target) => {
+      const placement = target.notePlacements.find((item) => item.id === ghost.placementId);
+      if (placement) {
+        placement.x = x;
+        placement.y = y;
+      }
+    });
+    noteGhost = { ...ghost, x, y, committedRevision: app.revision };
+  }
+
+  function moveSelectedNoteBy(dxBase: number, dyBase: number): void {
+    const placement = selectedNotePlacement;
+    if (!placement) return;
+    const base = noteGhost?.placementId === placement.id ? noteGhost : placement;
+    editActiveSheet(
+      (target) => {
+        const item = target.notePlacements.find((entry) => entry.id === placement.id);
+        if (!item) return;
+        item.x = roundClean(base.x + dxBase, 4);
+        item.y = roundClean(base.y + dyBase, 4);
+      },
+      { coalesce: `sheet-note-nudge:${placement.id}` },
     );
   }
 
@@ -885,6 +1125,28 @@
       };
       return;
     }
+    if (noteDrag && noteDrag.pointerId === event.pointerId) {
+      lastPointerClick = null;
+      const pxPerBase = view.zoom * baseFactor;
+      let dx = (event.clientX - noteDrag.startClientX) / pxPerBase;
+      let dy = (event.clientY - noteDrag.startClientY) / pxPerBase;
+      if (snapToGrid && gridStep > 0) {
+        dx = Math.round((noteDrag.startX + dx) / gridStep) * gridStep - noteDrag.startX;
+        dy = Math.round((noteDrag.startY + dy) / gridStep) * gridStep - noteDrag.startY;
+      }
+      const x = roundClean(noteDrag.startX + dx, 4);
+      const y = roundClean(noteDrag.startY + dy, 4);
+      if (!noteGhost || noteGhost.placementId !== noteDrag.placementId || noteGhost.x !== x || noteGhost.y !== y) {
+        noteGhost = {
+          placementId: noteDrag.placementId,
+          x,
+          y,
+          rotation: noteDrag.rotation,
+          committedRevision: null,
+        };
+      }
+      return;
+    }
     if (!drag || drag.pointerId !== event.pointerId) return;
     lastPointerClick = null;
     const local = clientToLocal(event.clientX, event.clientY);
@@ -997,6 +1259,22 @@
       panning = null;
       return;
     }
+    if (noteDrag && noteDrag.pointerId === event.pointerId) {
+      releasePointerCapture(event);
+      const finishedNote = noteDrag;
+      noteDrag = null;
+      if (noteGhost && noteGhost.placementId === finishedNote.placementId) {
+        if (
+          Math.abs(noteGhost.x - finishedNote.startX) > 1e-9 ||
+          Math.abs(noteGhost.y - finishedNote.startY) > 1e-9
+        ) {
+          commitNoteGhost(noteGhost);
+        } else if (noteGhost.committedRevision === null) {
+          noteGhost = null;
+        }
+      }
+      return;
+    }
     if (!drag || drag.pointerId !== event.pointerId) return;
     releasePointerCapture(event);
     const finished = drag;
@@ -1092,6 +1370,17 @@
         ghost = null;
         handled = true;
       }
+      if (noteDrag) {
+        releasePointerCapture({ pointerId: noteDrag.pointerId });
+        noteDrag = null;
+        noteGhost = null;
+        lastPointerClick = null;
+        handled = true;
+      }
+      if (noteGhost && noteGhost.committedRevision === null) {
+        noteGhost = null;
+        handled = true;
+      }
       if (handled) event.preventDefault();
       return;
     }
@@ -1148,7 +1437,12 @@
     }
     if (plain && lower === "r") {
       event.preventDefault();
-      rotateSelected(event.shiftKey ? -90 : 90);
+      if (selectedNotePlacement) {
+        const next = (((selectedNotePlacement.rotation + (event.shiftKey ? -90 : 90)) % 360) + 360) % 360;
+        patchNotePlacement(selectedNotePlacement.id, { rotation: roundClean(next, 6) }, "rotation-preset");
+      } else {
+        rotateSelected(event.shiftKey ? -90 : 90);
+      }
       return;
     }
 
@@ -1160,11 +1454,15 @@
     };
     const direction = directions[key];
     if (!direction) return;
-    if (!selectedInstance) return;
+    if (!selectedInstance && !selectedNotePlacement) return;
     event.preventDefault();
     const baseStep = Number.isFinite(gridStep) && gridStep > 0 ? gridStep : 1;
     const step = baseStep * (event.ctrlKey || event.metaKey ? 0.1 : 1);
-    moveSelectedInstanceBy(direction[0] * step, direction[1] * step);
+    if (selectedNotePlacement) {
+      moveSelectedNoteBy(direction[0] * step, direction[1] * step);
+    } else {
+      moveSelectedInstanceBy(direction[0] * step, direction[1] * step);
+    }
   }
 
   function stepNumberField(event: KeyboardEvent, apply: (value: number) => void): void {
@@ -1306,6 +1604,23 @@
           {/each}
         </select>
       </div>
+      <div class="row mb">
+        <select
+          aria-label="Add note to sheet"
+          data-hint={HINTS.sheetAddNote}
+          value=""
+          onchange={(event) => {
+            const value = event.currentTarget.value;
+            event.currentTarget.value = "";
+            addNotePlacement(value);
+          }}
+        >
+          <option value="">Add note…</option>
+          {#each app.project.notes as note (note.id)}
+            <option value={note.id}>{note.title || "Untitled list"}</option>
+          {/each}
+        </select>
+      </div>
       <div class="muted small mb">Instances reference piece definitions. Editing a definition updates every instance on this sheet and on rolls.</div>
       {#if instances.length === 0}
         <div class="empty-state">The sheet is empty. Add an instance of a piece definition to start arranging.</div>
@@ -1370,6 +1685,80 @@
           {/if}
         </div>
       {/each}
+      {#if notePlacements.length > 0}
+        <div class="divider"></div>
+        <div class="row mb" style="justify-content:space-between">
+          <h3>Notes on this sheet</h3>
+          <span class="badge">{notePlacements.length}</span>
+        </div>
+        {#each notePlacements as placement (placement.id)}
+          {@const noteDef = app.project.notes.find((item) => item.id === placement.noteId)}
+          {@const effective = effectiveNoteStyle(placement)}
+          <div class="card note-placement-card" class:selected={placement.id === app.ui.selectedNotePlacementId}>
+            <div class="card-head">
+              <button class="piece-item" style="padding:0; flex:1" onclick={() => app.selectNotePlacement(placement.id)}>
+                <span class="name">
+                  {noteDef?.title || "Missing note"}
+                  <span class="sub">{noteDef ? `${effective?.listStyle === "checklist" ? "checklist" : "bullets"} · ${noteDef.items.length} items` : "definition missing"}</span>
+                </span>
+              </button>
+              <button class="btn small danger" onclick={() => removeNotePlacement(placement.id)} title="Remove note from sheet">✕</button>
+            </div>
+            {#if placement.id === app.ui.selectedNotePlacementId && effective}
+              <div class="grid2">
+                <div class="field">
+                  <label for={`note-x-${placement.id}`}>X ({baseUnit})</label>
+                  <input id={`note-x-${placement.id}`} class="mono" type="number" step="0.1" value={placement.x} oninput={(event) => setNoteNumber(placement.id, "x", event.currentTarget.value)} onkeydown={(event) => stepNumberField(event, (value) => setNoteNumber(placement.id, "x", String(value)))} />
+                </div>
+                <div class="field">
+                  <label for={`note-y-${placement.id}`}>Y ({baseUnit})</label>
+                  <input id={`note-y-${placement.id}`} class="mono" type="number" step="0.1" value={placement.y} oninput={(event) => setNoteNumber(placement.id, "y", event.currentTarget.value)} onkeydown={(event) => stepNumberField(event, (value) => setNoteNumber(placement.id, "y", String(value)))} />
+                </div>
+              </div>
+              <div class="grid2 mt">
+                <div class="field">
+                  <label for={`note-r-${placement.id}`}>Rotation (deg clockwise)</label>
+                  <input id={`note-r-${placement.id}`} class="mono" type="number" step="1" value={placement.rotation} oninput={(event) => setNoteNumber(placement.id, "rotation", event.currentTarget.value)} />
+                </div>
+                <div class="field">
+                  <span class="field-label">Style on this sheet</span>
+                  <button class="btn small" disabled={Object.keys(placement.style ?? {}).length === 0} onclick={() => resetNoteStyle(placement.id)}>Reset to note style</button>
+                </div>
+              </div>
+              <div class="grid2 mt">
+                <div class="field">
+                  <label>List style</label>
+                  <select aria-label="Note placement list style" value={effective.listStyle} onchange={(event) => patchNoteStyleOverride(placement.id, { listStyle: event.currentTarget.value as NoteListStyle }, "listStyle", true)}>
+                    <option value="bullets">bullets</option>
+                    <option value="checklist">checklist</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Color</label>
+                  <input aria-label="Note placement color" type="color" value={effective.color} oninput={(event) => patchNoteStyleOverride(placement.id, { color: event.currentTarget.value }, "color", true)} />
+                </div>
+              </div>
+              <div class="grid3 mt">
+                <div class="field">
+                  <label>Font ({baseUnit})</label>
+                  <input class="mono" aria-label="Note placement font size" type="number" min="0.01" step="0.1" value={effective.fontSize} oninput={(event) => setNoteStyleNumber(placement.id, "fontSize", event.currentTarget.value)} />
+                </div>
+                <div class="field">
+                  <label>Width ({baseUnit})</label>
+                  <input class="mono" aria-label="Note placement width" type="number" min="0.01" step="0.1" value={effective.width} oninput={(event) => setNoteStyleNumber(placement.id, "width", event.currentTarget.value)} />
+                </div>
+                <div class="field">
+                  <label>Line height</label>
+                  <input class="mono" aria-label="Note placement line height" type="number" min="0.5" step="0.05" value={effective.lineHeight} oninput={(event) => setNoteStyleNumber(placement.id, "lineHeight", event.currentTarget.value)} />
+                </div>
+              </div>
+              <label class="check small mt">
+                <input type="checkbox" checked={effective.showTitle} onchange={(event) => patchNoteStyleOverride(placement.id, { showTitle: event.currentTarget.checked }, "showTitle", true)} /> show title
+              </label>
+            {/if}
+          </div>
+        {/each}
+      {/if}
     </div>
   </aside>
 
@@ -1509,6 +1898,53 @@
               {/if}
             </g>
           {/each}
+          {#each notePlacementViews as note (note.id)}
+            {@const noteSelected = app.ui.selectedNotePlacementId === note.id && !note.ghosted}
+            <g
+              class="note-placement-handle"
+              class:selected={noteSelected}
+              class:ghosted={note.ghosted}
+              opacity={note.ghosted ? 0.25 : 1}
+              transform={`translate(${note.sx} ${note.sy}) rotate(${note.rotation})`}
+            >
+              <rect
+                width={note.sw}
+                height={note.sh}
+                fill={noteSelected ? "var(--placement-fill)" : "transparent"}
+                stroke={noteSelected ? "var(--placement-accent)" : "var(--muted-stroke)"}
+                stroke-width={noteSelected ? 1.8 : 1.1}
+                stroke-dasharray={noteSelected ? undefined : "5,4"}
+                style="cursor:move"
+                onpointerdown={(event) => startNoteMove(event, note.id)}
+                ondblclick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  app.selectNotePlacement(note.id);
+                  noteDialogId = note.id;
+                }}
+              ><title>{note.label}</title></rect>
+              {#if noteSelected}
+                <text x="0" y="-8" font-size="12.5" font-weight="650" fill="var(--placement-text)" pointer-events="none">{note.label}</text>
+              {/if}
+            </g>
+          {/each}
+          {#if noteGhostView}
+            <g
+              class="note-placement-ghost"
+              pointer-events="none"
+              transform={`translate(${noteGhostView.sx} ${noteGhostView.sy}) rotate(${noteGhostView.rotation})`}
+            >
+              <rect
+                width={noteGhostView.sw}
+                height={noteGhostView.sh}
+                fill="var(--ghost-fill)"
+                stroke="var(--ghost-stroke)"
+                stroke-width="2"
+                stroke-dasharray="6,4"
+              />
+              <text x="0" y="-8" font-size="12.5" font-weight="700" fill="var(--ghost-text)">{noteGhostView.label}</text>
+            </g>
+          {/if}
           {#if ghostView}
             {#if ghostView.mode === "move"}
               <g pointer-events="none">
@@ -1609,6 +2045,10 @@
             <dd>{formatLength(evalData.widthMm, displayUnit, 2)} × {formatLength(evalData.heightMm, displayUnit, 2)}</dd>
             <dt>Instances</dt>
             <dd>{evalData.placements.length}</dd>
+            {#if (evalData.notePlacements?.length ?? 0) > 0}
+              <dt>Notes placed</dt>
+              <dd>{evalData.notePlacements?.length ?? 0}</dd>
+            {/if}
             <dt>Material area</dt>
             <dd>{formatArea(evalData.materialAreaMm2, displayUnit, 2)}</dd>
             <dt>Sheet area</dt>
@@ -1823,6 +2263,82 @@
     </div>
   </aside>
 </div>
+
+{#if dialogNotePlacement && dialogNoteDef && dialogNoteStyle}
+  <div
+    class="modal-backdrop"
+    role="presentation"
+    onclick={(event) => {
+      if (event.target === event.currentTarget && event.detail <= 1) noteDialogId = null;
+    }}
+  >
+    <div class="modal connection-modal" role="dialog" aria-modal="true" aria-label="Edit placed note">
+      <div class="modal-head">
+        <h2>{dialogNoteDef.title || "Note"}</h2>
+        <button class="btn ghost" onclick={() => (noteDialogId = null)} aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="grid2">
+          <div class="field">
+            <label>X ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog note x" type="number" step="0.1" value={dialogNotePlacement.x} oninput={(event) => setNoteNumber(dialogNotePlacement.id, "x", event.currentTarget.value)} />
+          </div>
+          <div class="field">
+            <label>Y ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog note y" type="number" step="0.1" value={dialogNotePlacement.y} oninput={(event) => setNoteNumber(dialogNotePlacement.id, "y", event.currentTarget.value)} />
+          </div>
+        </div>
+        <div class="grid2 mt">
+          <div class="field">
+            <label>Rotation (deg clockwise)</label>
+            <input class="mono" aria-label="Dialog note rotation" type="number" step="1" value={dialogNotePlacement.rotation} oninput={(event) => setNoteNumber(dialogNotePlacement.id, "rotation", event.currentTarget.value)} />
+          </div>
+          <div class="field">
+            <span class="field-label">Style on this sheet</span>
+            <button class="btn small" disabled={Object.keys(dialogNotePlacement.style ?? {}).length === 0} onclick={() => resetNoteStyle(dialogNotePlacement.id)}>Reset to note style</button>
+          </div>
+        </div>
+        <div class="grid2 mt">
+          <div class="field">
+            <label>List style</label>
+            <select aria-label="Dialog note list style" value={dialogNoteStyle.listStyle} onchange={(event) => patchNoteStyleOverride(dialogNotePlacement.id, { listStyle: event.currentTarget.value as NoteListStyle }, "listStyle", true)}>
+              <option value="bullets">bullets</option>
+              <option value="checklist">checklist</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Color</label>
+            <input aria-label="Dialog note color" type="color" value={dialogNoteStyle.color} oninput={(event) => patchNoteStyleOverride(dialogNotePlacement.id, { color: event.currentTarget.value }, "color", true)} />
+          </div>
+        </div>
+        <div class="grid3 mt">
+          <div class="field">
+            <label>Font ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog note font size" type="number" min="0.01" step="0.1" value={dialogNoteStyle.fontSize} oninput={(event) => setNoteStyleNumber(dialogNotePlacement.id, "fontSize", event.currentTarget.value)} />
+          </div>
+          <div class="field">
+            <label>Width ({baseUnit})</label>
+            <input class="mono" aria-label="Dialog note width" type="number" min="0.01" step="0.1" value={dialogNoteStyle.width} oninput={(event) => setNoteStyleNumber(dialogNotePlacement.id, "width", event.currentTarget.value)} />
+          </div>
+          <div class="field">
+            <label>Line height</label>
+            <input class="mono" aria-label="Dialog note line height" type="number" min="0.5" step="0.05" value={dialogNoteStyle.lineHeight} oninput={(event) => setNoteStyleNumber(dialogNotePlacement.id, "lineHeight", event.currentTarget.value)} />
+          </div>
+        </div>
+        <label class="check small mt">
+          <input type="checkbox" checked={dialogNoteStyle.showTitle} onchange={(event) => patchNoteStyleOverride(dialogNotePlacement.id, { showTitle: event.currentTarget.checked }, "showTitle", true)} /> show title
+        </label>
+        <div class="row wrap mt">
+          <button class="btn small" onclick={() => { const noteId = dialogNotePlacement.noteId; noteDialogId = null; app.selectNote(noteId); app.ui.activeTab = "notes"; }}>Open note</button>
+          <button class="btn small danger" onclick={() => { const id = dialogNotePlacement.id; noteDialogId = null; removeNotePlacement(id); }}>Remove</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" onclick={() => (noteDialogId = null)}>Close</button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 {#if dialogInstance}
   <div

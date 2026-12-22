@@ -38,6 +38,14 @@ renders.
   preview and exports, and the right panel shows a non-blocking overflow
   warning.
 
+### Notes and checklists on the sheet
+
+Use **Add note…** in the left panel to place a named list or checklist from the
+**Notes** tab. Drag it on the canvas to position it, edit X/Y/rotation
+numerically, or double-click it for its quick editor. The list style, font
+size, width, line height, colour and title visibility can be changed directly
+for that sheet placement; **Reset to note style** clears those overrides.
+
 ## Appearance and statistics
 
 - The right panel shows **sheet size**, instance count, material/sheet area and

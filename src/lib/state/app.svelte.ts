@@ -4,6 +4,7 @@ import { createDefaultProject, newId, validateProject } from "../project/schema"
 import {
   PROJECT_EXTENSION,
   type EvalError,
+  type NoteDef,
   type PieceDef,
   type PieceEval,
   type Project,
@@ -16,7 +17,7 @@ import {
 const AUTOSAVE_KEY = "myog-patterns-editor/autosave-v1";
 const HISTORY_LIMIT = 100;
 
-export type ActiveTab = "piece" | "sheet" | "fabric";
+export type ActiveTab = "piece" | "sheet" | "fabric" | "notes";
 
 export interface Toast {
   id: string;
@@ -27,8 +28,10 @@ export interface Toast {
 export interface UiState {
   activeTab: ActiveTab;
   selectedPieceId: string | null;
+  selectedNoteId: string | null;
   selectedSheetId: string | null;
   selectedInstanceId: string | null;
+  selectedNotePlacementId: string | null;
   selectedRollId: string | null;
   selectedPlacementId: string | null;
 }
@@ -49,8 +52,10 @@ class AppState {
   ui = $state<UiState>({
     activeTab: "piece",
     selectedPieceId: null,
+    selectedNoteId: null,
     selectedSheetId: null,
     selectedInstanceId: null,
+    selectedNotePlacementId: null,
     selectedRollId: null,
     selectedPlacementId: null,
   });
@@ -107,9 +112,11 @@ class AppState {
       }
     }
     if (!this.ui.selectedPieceId) this.ui.selectedPieceId = this.project.pieces[0]?.id ?? null;
+    if (!this.ui.selectedNoteId) this.ui.selectedNoteId = this.project.notes[0]?.id ?? null;
     if (!this.ui.selectedRollId) this.ui.selectedRollId = this.project.rolls[0]?.id ?? null;
     if (!this.ui.selectedSheetId) this.ui.selectedSheetId = this.project.sheets[0]?.id ?? null;
     if (!this.ui.selectedInstanceId) this.ui.selectedInstanceId = this.activeSheet?.instances[0]?.id ?? null;
+    if (!this.ui.selectedNotePlacementId) this.ui.selectedNotePlacementId = null;
     if (!this.ui.selectedPlacementId) this.ui.selectedPlacementId = this.project.rolls[0]?.placements[0]?.id ?? null;
     const baseUrl = new URL(import.meta.env.BASE_URL, window.location.origin).href;
     await this.startEngine(baseUrl);
@@ -276,6 +283,9 @@ class AppState {
     if (!this.project.pieces.some((piece) => piece.id === this.ui.selectedPieceId)) {
       this.ui.selectedPieceId = this.project.pieces[0]?.id ?? null;
     }
+    if (!this.project.notes.some((note) => note.id === this.ui.selectedNoteId)) {
+      this.ui.selectedNoteId = this.project.notes[0]?.id ?? null;
+    }
     let sheet = this.project.sheets.find((item) => item.id === this.ui.selectedSheetId);
     if (!sheet) {
       sheet = this.project.sheets[0];
@@ -283,6 +293,9 @@ class AppState {
     }
     if (!sheet?.instances.some((instance) => instance.id === this.ui.selectedInstanceId)) {
       this.ui.selectedInstanceId = sheet?.instances[0]?.id ?? null;
+    }
+    if (!sheet?.notePlacements.some((placement) => placement.id === this.ui.selectedNotePlacementId)) {
+      this.ui.selectedNotePlacementId = null;
     }
     if (!this.project.rolls.some((roll) => roll.id === this.ui.selectedRollId)) {
       this.ui.selectedRollId = this.project.rolls[0]?.id ?? null;
@@ -303,8 +316,10 @@ class AppState {
     this.seamEvals = {};
     this.globalError = null;
     this.ui.selectedPieceId = project.pieces[0]?.id ?? null;
+    this.ui.selectedNoteId = project.notes[0]?.id ?? null;
     this.ui.selectedSheetId = project.sheets[0]?.id ?? null;
     this.ui.selectedInstanceId = project.sheets[0]?.instances[0]?.id ?? null;
+    this.ui.selectedNotePlacementId = null;
     this.ui.selectedRollId = project.rolls[0]?.id ?? null;
     this.ui.selectedPlacementId = project.rolls[0]?.placements[0]?.id ?? null;
     this.evalSeq += 1;
@@ -478,6 +493,10 @@ class AppState {
     return this.project.pieces.find((piece) => piece.id === this.ui.selectedPieceId) ?? null;
   }
 
+  get activeNote(): NoteDef | null {
+    return this.project.notes.find((note) => note.id === this.ui.selectedNoteId) ?? null;
+  }
+
   get activeSheet(): SheetState {
     return this.project.sheets.find((sheet) => sheet.id === this.ui.selectedSheetId) ?? this.project.sheets[0];
   }
@@ -490,14 +509,25 @@ class AppState {
     this.ui.selectedPieceId = id;
   }
 
+  selectNote(id: string | null): void {
+    this.ui.selectedNoteId = id;
+  }
+
   selectSheet(id: string | null): void {
     const sheet = this.project.sheets.find((item) => item.id === id) ?? this.project.sheets[0];
     this.ui.selectedSheetId = sheet?.id ?? null;
     this.ui.selectedInstanceId = sheet?.instances[0]?.id ?? null;
+    this.ui.selectedNotePlacementId = sheet?.notePlacements[0]?.id ?? null;
   }
 
   selectInstance(id: string | null): void {
     this.ui.selectedInstanceId = id;
+    if (id !== null) this.ui.selectedNotePlacementId = null;
+  }
+
+  selectNotePlacement(id: string | null): void {
+    this.ui.selectedNotePlacementId = id;
+    if (id !== null) this.ui.selectedInstanceId = null;
   }
 
   selectRoll(id: string | null): void {

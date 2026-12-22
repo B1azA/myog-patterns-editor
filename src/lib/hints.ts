@@ -172,6 +172,10 @@ export const HINTS: Record<string, string> = {
   "Internal seam color": "Color of internal seam guide lines, their labels and notch marks in the sheet SVG and exports.",
   "horizontal": "Mirrors the piece horizontally about its bounding-box center.",
 
+  // Notes
+  noteTitle: "Heading printed above the list; leave empty to hide it on the sheet.",
+  sheetAddNote: "Adds a placed version of a note list to the active sheet. Its style can be overridden directly on the sheet.",
+
   // Fabric
   rollName: "Display name of the fabric roll; also used as the SVG export title.",
   "Roll width": "Usable width of the fabric roll. Pieces and seams larger than this are rejected.",

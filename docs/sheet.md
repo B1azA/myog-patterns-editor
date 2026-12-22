@@ -63,6 +63,16 @@ Open **Sheet size** in the right panel:
 - Overlapping bounding boxes produce a non-blocking warning; `Esc` cancels a
   drag, arrow keys move the selected piece by the grid step (`Ctrl/Cmd` = 1/10).
 
+## Placed notes
+
+Use **Add note…** in the left panel to place a list created in the **Notes**
+tab. Placed notes can be selected, dragged on the canvas, positioned with X/Y,
+rotated, duplicated/removed and opened with a double-click. Their style
+(bullets/checklist, font size, wrap width, line height, colour, show title) can
+be overridden directly on the sheet; **Reset to note style** returns to the
+note default. Notes are exported in SVG and tiled PDF/print output and are
+excluded from material area calculations. See [Notes & lists](notes.md).
+
 ## Statistics
 
 The **Occupied area & sheet stats** card reports the sheet size, number of

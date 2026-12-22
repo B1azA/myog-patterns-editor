@@ -2083,6 +2083,7 @@ def _build_sheet(project: dict, sheet_id: str | None = None):
     errors = []
     warnings = []
     added = []
+    added_notes = []
     for instance in sheet_def.get("instances", []):
         ipath = f"sheet.instances.{instance['id']}"
         piece = pieces_by_id.get(instance["pieceId"])
@@ -2123,8 +2124,61 @@ def _build_sheet(project: dict, sheet_id: str | None = None):
         )
         for warning in result.warnings:
             warnings.append(f"{placed_result.label}: {warning}")
+
+    notes_by_id = {note.get("id"): note for note in project.get("notes", []) if isinstance(note, dict)}
+    for placement in sheet_def.get("notePlacements", []):
+        npath = f"sheet.notePlacements.{placement.get('id', '?')}"
+        note_def = notes_by_id.get(placement.get("noteId"))
+        if note_def is None:
+            errors.append(
+                {
+                    "path": npath,
+                    "message": "Note definition no longer exists",
+                    "code": "reference",
+                }
+            )
+            continue
+        override = placement.get("style") or {}
+        base_style = note_def.get("style") or {}
+
+        def pick(key, default):
+            if key in override:
+                return override[key]
+            return base_style.get(key, default)
+
+        list_style = pick("listStyle", "bullets")
+        try:
+            sheet.add_note(
+                note_def.get("title", ""),
+                [
+                    (str(item.get("text", "")), bool(item.get("checked", False)))
+                    for item in note_def.get("items", [])
+                ],
+                position=(float(placement.get("x", 0)), float(placement.get("y", 0))),
+                rotation=float(placement.get("rotation", 0)),
+                checklist=list_style == "checklist",
+                show_title=bool(pick("showTitle", True)),
+                font_size=float(pick("fontSize", 4.0)),
+                width=float(pick("width", 80.0)),
+                line_height=float(pick("lineHeight", 1.35)),
+                color=str(pick("color", "#222222")),
+            )
+        except (ValueError, TypeError) as exc:
+            errors.append({"path": npath, "message": str(exc), "code": "library"})
+            continue
+        added_notes.append(placement)
     mp.set_units(project["unit"])
-    return sheet, added, errors, warnings, global_scope, pieces_by_id, sheet_def, fixed
+    return (
+        sheet,
+        added,
+        added_notes,
+        errors,
+        warnings,
+        global_scope,
+        pieces_by_id,
+        sheet_def,
+        fixed,
+    )
 
 
 def evaluate_sheet(payload: dict) -> dict:
@@ -2132,7 +2186,7 @@ def evaluate_sheet(payload: dict) -> dict:
     sheet_id = payload.get("sheetId")
     mp.set_units(project["unit"])
     try:
-        sheet, added, errors, warnings, _global, _pieces, _sheet_def, fixed = _build_sheet(
+        sheet, added, added_notes, errors, warnings, _global, _pieces, _sheet_def, fixed = _build_sheet(
             project, sheet_id
         )
     except EditorError as exc:
@@ -2148,6 +2202,7 @@ def evaluate_sheet(payload: dict) -> dict:
             "marginMm": 0.0,
             "gapMm": 0.0,
             "placements": [],
+            "notePlacements": [],
             "errors": [{"path": exc.path, "message": exc.message, "code": exc.code}],
             "warnings": [],
             "materialAreaMm2": 0.0,
@@ -2158,7 +2213,7 @@ def evaluate_sheet(payload: dict) -> dict:
     gap_mm = float(sheet.gap)
     size_mode = "fixed" if fixed else "auto"
     display = project["displayUnit"]
-    if not added:
+    if not added and not added_notes:
         if fixed:
             mp.set_units(display)
             _placed, sheet_w, sheet_h, content_w, content_h = sheet._layout()
@@ -2177,6 +2232,7 @@ def evaluate_sheet(payload: dict) -> dict:
                 "marginMm": margin_mm,
                 "gapMm": gap_mm,
                 "placements": [],
+                "notePlacements": [],
                 "errors": errors,
                 "warnings": warnings,
                 "materialAreaMm2": 0.0,
@@ -2195,6 +2251,7 @@ def evaluate_sheet(payload: dict) -> dict:
             "marginMm": margin_mm,
             "gapMm": gap_mm,
             "placements": [],
+            "notePlacements": [],
             "errors": errors,
             "warnings": warnings,
             "materialAreaMm2": 0.0,
@@ -2205,13 +2262,21 @@ def evaluate_sheet(payload: dict) -> dict:
     placed, sheet_w, sheet_h, content_w, content_h = sheet._layout()
     svg = sheet.to_svg()
     mp.set_units(project["unit"])
-    first_low = placed[0].low + placed[0].shift
     if fixed:
         content_origin_x = 0.0
         content_origin_y = 0.0
-    else:
+    elif added:
+        first_low = placed[0].low + placed[0].shift
         content_origin_x = float(first_low[0]) - float(mp.to_mm(float(added[0]["x"])))
         content_origin_y = float(first_low[1]) - float(mp.to_mm(float(added[0]["y"])))
+    else:
+        first_note = sheet.placed_notes[0]
+        content_origin_x = float(first_note.anchor[0]) - float(
+            mp.to_mm(float(added_notes[0]["x"]))
+        )
+        content_origin_y = float(first_note.anchor[1]) - float(
+            mp.to_mm(float(added_notes[0]["y"]))
+        )
     placements = []
     material_area = 0.0
     for item, instance in zip(placed, added):
@@ -2241,6 +2306,34 @@ def evaluate_sheet(payload: dict) -> dict:
                 warnings.append(
                     f"{instance['label']}: extends outside the fixed sheet and is clipped"
                 )
+    note_placements = []
+    for note in sheet.placed_notes:
+        definition = added_notes[note.index] if note.index < len(added_notes) else {}
+        note_id = definition.get("noteId", "")
+        note_label = note.spec.title or "Note"
+        note_placements.append(
+            {
+                "id": definition.get("id", f"note_{note.index}"),
+                "noteId": note_id,
+                "label": note_label,
+                "anchorXMm": float(note.anchor[0]),
+                "anchorYMm": float(note.anchor[1]),
+                "widthMm": float(note.spec.width),
+                "heightMm": float(note.spec.height),
+                "rotation": float(note.spec.rotation),
+                "index": note.index,
+            }
+        )
+        if fixed:
+            if (
+                float(note.low[0]) < -1e-6
+                or float(note.low[1]) < -1e-6
+                or float(note.high[0]) > float(sheet_w) + 1e-6
+                or float(note.high[1]) > float(sheet_h) + 1e-6
+            ):
+                warnings.append(
+                    f"Note “{note_label}”: extends outside the fixed sheet and is clipped"
+                )
     sheet_area = float(sheet_w) * float(sheet_h)
     return {
         "empty": False,
@@ -2254,6 +2347,7 @@ def evaluate_sheet(payload: dict) -> dict:
         "marginMm": margin_mm,
         "gapMm": gap_mm,
         "placements": placements,
+        "notePlacements": note_placements,
         "errors": errors,
         "warnings": warnings,
         "materialAreaMm2": material_area,
@@ -2490,10 +2584,12 @@ def _sheet_for_export(payload: dict):
     project = payload["project"]
     sheet_id = payload.get("sheetId")
     mp.set_units(project["unit"])
-    sheet, added, errors, warnings, _global, _pieces, sheet_def, _fixed = _build_sheet(project, sheet_id)
+    sheet, added, added_notes, errors, warnings, _global, _pieces, sheet_def, _fixed = _build_sheet(
+        project, sheet_id
+    )
     if errors:
         raise EditorError(errors[0]["message"], path=errors[0].get("path"), code=errors[0].get("code", "error"))
-    if not added:
+    if not added and not added_notes:
         raise EditorError("Sheet has no pieces to export", path="sheet", code="validation")
     return project, sheet, sheet_def
 

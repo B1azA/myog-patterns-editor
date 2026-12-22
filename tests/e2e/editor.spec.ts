@@ -2696,6 +2696,90 @@ test("multiple sheets, fixed sheet sizes and clipped overflow", async ({ page })
   expect(svgText).toContain('clip-path="url(#sheet-clip)"');
 });
 
+test("notes tab supports multiple lists/checklists and placed notes on sheets", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("button", { name: /^Notes/ }).click();
+  await expect(page.locator(".empty-state").first()).toContainText("No note lists yet");
+  await page.getByRole("button", { name: "+ New", exact: true }).click();
+  await page.locator("#note-title").fill("Packing list");
+  const itemInputs = page.locator('input[aria-label="Note item text"]');
+  await itemInputs.first().fill("Tent");
+  await page.getByRole("button", { name: "+ Item", exact: true }).click();
+  await itemInputs.nth(1).fill("Stakes");
+  await page.getByRole("button", { name: "+ Item", exact: true }).click();
+  await itemInputs.nth(2).fill("Stove");
+  await page.locator("#note-list-style").selectOption("checklist");
+  await page.locator('input[aria-label="Check item"]').nth(2).check();
+  await expect(page.locator(".notes-paper")).toContainText("Packing list");
+  await expect(page.locator(".notes-paper .note-preview-box").first()).toBeVisible();
+
+  // Multiple named lists; duplicate and rename the second one.
+  await page.getByRole("button", { name: "Duplicate", exact: true }).click();
+  await page.locator("#note-title").fill("Materials");
+  await expect(page.locator("aside.panel").first().locator(".piece-item")).toHaveCount(2);
+  await expect(page.locator("aside.panel").first().locator(".piece-item.active")).toContainText("Materials");
+
+  // Place the checklist on a sheet.
+  await page.getByRole("button", { name: /^Sheets/ }).click();
+  await page.locator('select[aria-label="Add note to sheet"]').selectOption({ label: "Packing list" });
+  const previewSvg = page.locator(".svg-preview-layer svg");
+  await expect(previewSvg.locator("text.note-title")).toContainText("Packing list");
+  await expect(previewSvg.locator("text.note-text")).toHaveCount(3);
+  await expect(previewSvg.locator(".note-checkbox")).toHaveCount(3);
+  await expect(previewSvg.locator(".note-check")).toHaveCount(1);
+  await expect(page.locator(".note-placement-card")).toHaveCount(1);
+
+  // Style can be overridden directly on the sheet and reset back to the note style.
+  await page.locator('select[aria-label="Note placement list style"]').selectOption("bullets");
+  await expect(previewSvg.locator(".note-checkbox")).toHaveCount(0);
+  await expect(previewSvg.locator(".note-bullet")).toHaveCount(3);
+  await page.locator('input[aria-label="Note placement font size"]').fill("0.6");
+  await expect(previewSvg.locator(".sheet-note")).toHaveAttribute("transform", /rotate\(0\)/);
+  const [sheetSvgDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "SVG sheet" }).click(),
+  ]);
+  const sheetSvg = await readDownload(sheetSvgDownload);
+  expect(sheetSvg).toContain("Packing list");
+  expect(sheetSvg).toContain("Tent");
+  expect(sheetSvg).toContain('class="note-bullet"');
+  await page.getByRole("button", { name: "Reset to note style" }).click();
+  await expect(previewSvg.locator(".note-checkbox")).toHaveCount(3);
+
+  // Drag the placed note, edit coordinates and open its double-click menu.
+  const noteRect = page.locator(".note-placement-handle rect").first();
+  const noteBox = await noteRect.boundingBox();
+  if (!noteBox) throw new Error("Placed note handle missing");
+  const noteXInput = page.locator('input[id^="note-x-"]');
+  const noteYInput = page.locator('input[id^="note-y-"]');
+  const startX = Number(await noteXInput.inputValue());
+  const startY = Number(await noteYInput.inputValue());
+  await page.mouse.move(noteBox.x + noteBox.width / 2, noteBox.y + noteBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(noteBox.x + noteBox.width / 2 + 50, noteBox.y + noteBox.height / 2 + 30, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => Number(await noteXInput.inputValue())).not.toBeCloseTo(startX, 3);
+  await expect.poll(async () => Number(await noteYInput.inputValue())).not.toBeCloseTo(startY, 3);
+  await page.waitForTimeout(450);
+  const movedBox = await page.locator(".note-placement-handle rect").first().boundingBox();
+  if (!movedBox) throw new Error("Moved note handle missing");
+  await page.mouse.dblclick(movedBox.x + movedBox.width / 2, movedBox.y + movedBox.height / 2);
+  const noteDialog = page.locator('[aria-label="Edit placed note"]');
+  await expect(noteDialog).toBeVisible();
+  await noteDialog.locator('button[aria-label="Close"]').click();
+  await expect(noteDialog).toHaveCount(0);
+
+  // A second placed note can be added and exported in tiled print preview.
+  await page.locator('select[aria-label="Add note to sheet"]').selectOption({ label: "Materials" });
+  await expect(page.locator(".note-placement-card")).toHaveCount(2);
+  await page.waitForTimeout(600);
+  const details = await openSection(page, "Print & tiled pages");
+  await details.getByRole("button", { name: /Print tiled pages/ }).click();
+  await expect(page.locator(".print-page").first()).toContainText("Packing list");
+  await expect(page.locator(".print-page").first()).toContainText("Tent");
+  await page.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
+});
+
 test("fabric rolls: auto layout with quantity, manual edits, warnings, errors and exports", async ({ page }) => {
   await openApp(page);
   await buildRectanglePiece(page);

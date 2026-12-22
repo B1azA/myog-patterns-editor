@@ -223,6 +223,50 @@ export interface PieceDef {
   metadata: PieceMetadata;
 }
 
+export type NoteListStyle = "bullets" | "checklist";
+
+export interface NoteItemDef {
+  id: string;
+  text: string;
+  checked: boolean;
+}
+
+export interface NoteStyle {
+  listStyle: NoteListStyle;
+  /** Font size in project base units. */
+  fontSize: number;
+  /** Wrap width in project base units. */
+  width: number;
+  lineHeight: number;
+  color: string;
+  showTitle: boolean;
+}
+
+export interface NoteDef {
+  id: string;
+  title: string;
+  items: NoteItemDef[];
+  style: NoteStyle;
+}
+
+export interface NoteStyleOverride {
+  listStyle?: NoteListStyle;
+  fontSize?: number;
+  width?: number;
+  lineHeight?: number;
+  color?: string;
+  showTitle?: boolean;
+}
+
+export interface SheetNotePlacement {
+  id: string;
+  noteId: string;
+  x: number;
+  y: number;
+  rotation: number;
+  style: NoteStyleOverride;
+}
+
 export interface SheetSettings {
   margin: number;
   gap: number;
@@ -280,6 +324,7 @@ export interface SheetState {
   settings: SheetSettings;
   print: PrintSettings;
   instances: SheetInstance[];
+  notePlacements: SheetNotePlacement[];
 }
 
 export interface RollPlacement {
@@ -323,6 +368,7 @@ export interface Project {
   displayUnit: Unit;
   variables: VariableDef[];
   pieces: PieceDef[];
+  notes: NoteDef[];
   sheets: SheetState[];
   rolls: RollState[];
   seams: SeamCheck[];
@@ -460,6 +506,19 @@ export interface SheetPlacementEval {
   boundsPointsMm?: [number, number][];
 }
 
+export interface SheetNotePlacementEval {
+  id: string;
+  noteId: string;
+  label: string;
+  /** Anchor (top-left before rotation) in sheet millimetres. */
+  anchorXMm: number;
+  anchorYMm: number;
+  widthMm: number;
+  heightMm: number;
+  rotation: number;
+  index: number;
+}
+
 export interface SheetEval {
   empty: boolean;
   sizeMode?: "auto" | "fixed";
@@ -473,6 +532,7 @@ export interface SheetEval {
   marginMm: number;
   gapMm: number;
   placements: SheetPlacementEval[];
+  notePlacements?: SheetNotePlacementEval[];
   errors: EvalError[];
   warnings: string[];
   materialAreaMm2: number;

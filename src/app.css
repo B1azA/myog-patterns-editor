@@ -1854,3 +1854,66 @@ kbd {
   color: var(--accent-text);
   font-weight: 650;
 }
+
+
+.notes-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 28px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.notes-paper {
+  background: #ffffff;
+  color: #222222;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.2);
+  border-radius: 3px;
+  padding: 6mm;
+  max-width: 100%;
+  font-family: sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.note-preview-title {
+  font-weight: 700;
+  margin-bottom: 0.35em;
+}
+
+.note-preview-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.note-preview-items li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45em;
+}
+
+.note-preview-dot {
+  flex: 0 0 auto;
+  width: 0.8em;
+}
+
+.note-preview-box {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.82em;
+  height: 0.82em;
+  margin-top: 0.12em;
+  border: 0.08em solid currentColor;
+  font-size: 0.8em;
+  line-height: 1;
+  font-weight: 700;
+}
+
+.note-preview-items li.check > span:last-child {
+  text-decoration: line-through;
+  opacity: 0.65;
+}

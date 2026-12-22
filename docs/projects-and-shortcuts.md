@@ -9,7 +9,9 @@ The editor stores a project as a JSON file with extension `.myogproj`
 - global variables;
 - piece definitions (points, expressions, start point, connections, folds,
   holes, operations, annotations, settings and metadata);
-- one or more sheets, each with title, size, settings, print options and instances;
+- named note lists / checklists with their items and styles;
+- one or more sheets, each with title, size, settings, print options, piece
+  instances and placed notes;
 - fabric rolls and placements;
 - seam checks.
 
@@ -58,7 +60,7 @@ stepping behaviour).
 | `Ctrl/Cmd+Alt+N` | New project |
 | `Ctrl/Cmd+Z` | Undo |
 | `Ctrl/Cmd+Shift+Z` (or `Ctrl/Cmd+Y`) | Redo |
-| `Ctrl/Cmd+Shift+1` / `2` / `3` | Switch to Piece editor / Sheet / Fabric rolls |
+| `Ctrl/Cmd+Shift+1` / `2` / `3` / `4` | Switch to Piece editor / Sheet / Fabric rolls / Notes |
 | `?` (also `F1`) | Show shortcut list |
 | `Esc` | Close dialog or cancel mode / uncommitted gesture |
 
@@ -99,7 +101,7 @@ stepping behaviour).
 | `A` | Add instance of first piece | Auto layout pieces on active roll |
 | `Shift+D` | Duplicate selected instance | – |
 | `Shift+N` | – | Add a new roll |
-| `R` / `Shift+R` | Rotate selected instance ±90° | Rotate selected placement ±90° |
+| `R` / `Shift+R` | Rotate selected instance (or note) ±90° | Rotate selected placement ±90° |
 
 ## Numeric fields
 

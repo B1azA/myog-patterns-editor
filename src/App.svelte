@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { app } from "./lib/state/app.svelte";
   import FabricTab from "./lib/components/FabricTab.svelte";
+  import NotesTab from "./lib/components/NotesTab.svelte";
   import PieceTab from "./lib/components/PieceTab.svelte";
   import SheetTab from "./lib/components/SheetTab.svelte";
   import { SHORTCUT_GROUPS, hasOpenModal, isEditableTarget } from "./lib/shortcuts";
@@ -141,11 +142,18 @@
       modal = { kind: "new" };
       return;
     }
-    const tabShortcut = /^(?:Digit|Numpad)([123])$/.exec(event.code);
+    const tabShortcut = /^(?:Digit|Numpad)([1234])$/.exec(event.code);
     if (mod && event.shiftKey && !event.altKey && tabShortcut) {
       event.preventDefault();
       event.stopPropagation();
-      app.ui.activeTab = tabShortcut[1] === "1" ? "piece" : tabShortcut[1] === "2" ? "sheet" : "fabric";
+      app.ui.activeTab =
+        tabShortcut[1] === "1"
+          ? "piece"
+          : tabShortcut[1] === "2"
+            ? "sheet"
+            : tabShortcut[1] === "3"
+              ? "fabric"
+              : "notes";
       return;
     }
     if ((helpKey && !editing) || key === "F1") {
@@ -260,6 +268,9 @@
     <button class="tab" class:active={activeTab === "fabric"} onclick={() => (app.ui.activeTab = "fabric")} title="Fabric rolls (Ctrl/Cmd+Shift+3)">
       Fabric rolls <span class="count">{app.project.rolls.length}</span>
     </button>
+    <button class="tab" class:active={activeTab === "notes"} onclick={() => (app.ui.activeTab = "notes")} title="Notes & lists (Ctrl/Cmd+Shift+4)">
+      Notes <span class="count">{app.project.notes.length}</span>
+    </button>
     <a class="btn small wiki-link" href={wikiHref} target="_blank" rel="noopener" data-hint={HINTS.wiki} aria-label="Open the user wiki in a new tab">Wiki ↗</a>
   </nav>
 
@@ -268,8 +279,10 @@
       <PieceTab />
     {:else if activeTab === "sheet"}
       <SheetTab />
-    {:else}
+    {:else if activeTab === "fabric"}
       <FabricTab />
+    {:else}
+      <NotesTab />
     {/if}
   </main>
 </div>

@@ -20,6 +20,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["Ctrl/Cmd", "Shift", "1"], label: "Switch to Piece editor" },
       { keys: ["Ctrl/Cmd", "Shift", "2"], label: "Switch to Sheet" },
       { keys: ["Ctrl/Cmd", "Shift", "3"], label: "Switch to Fabric rolls" },
+      { keys: ["Ctrl/Cmd", "Shift", "4"], label: "Switch to Notes & lists" },
       { keys: ["?"], label: "Show this shortcut list (also F1)" },
       { keys: ["Esc"], label: "Close dialog or cancel mode / uncommitted gesture" },
     ],

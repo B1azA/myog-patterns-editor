@@ -2,8 +2,13 @@ import { z } from "zod";
 import {
   PROJECT_FORMAT,
   PROJECT_VERSION,
+  type NoteDef,
+  type NoteItemDef,
+  type NoteStyle,
+  type NoteStyleOverride,
   type Project,
   type RollState,
+  type SheetNotePlacement,
   type SheetSize,
   type SheetSettings,
   type SheetState,
@@ -289,6 +294,79 @@ const sheetInstanceSchema = z
   })
   .strict();
 
+const noteListStyleSchema = z.enum(["bullets", "checklist"]);
+
+const noteItemSchema = z
+  .object({
+    id: z.string().min(1),
+    text: z.string(),
+    checked: z.boolean().default(false),
+  })
+  .strict();
+
+const noteStyleSchema = z
+  .object({
+    listStyle: noteListStyleSchema,
+    fontSize: z.number().refine((value) => Number.isFinite(value) && value > 0, {
+      message: "Note font size must be a positive number",
+    }),
+    width: z.number().refine((value) => Number.isFinite(value) && value > 0, {
+      message: "Note width must be a positive number",
+    }),
+    lineHeight: z.number().refine((value) => Number.isFinite(value) && value > 0, {
+      message: "Note line height must be a positive number",
+    }),
+    color: colorString,
+    showTitle: z.boolean(),
+  })
+  .strict();
+
+const noteSchema = z
+  .object({
+    id: z.string().min(1),
+    title: z.string(),
+    items: z.array(noteItemSchema),
+    style: noteStyleSchema,
+  })
+  .strict();
+
+const noteStyleOverrideSchema = z
+  .object({
+    listStyle: noteListStyleSchema.optional(),
+    fontSize: z
+      .number()
+      .refine((value) => Number.isFinite(value) && value > 0, {
+        message: "Note font size must be a positive number",
+      })
+      .optional(),
+    width: z
+      .number()
+      .refine((value) => Number.isFinite(value) && value > 0, {
+        message: "Note width must be a positive number",
+      })
+      .optional(),
+    lineHeight: z
+      .number()
+      .refine((value) => Number.isFinite(value) && value > 0, {
+        message: "Note line height must be a positive number",
+      })
+      .optional(),
+    color: colorString.optional(),
+    showTitle: z.boolean().optional(),
+  })
+  .strict();
+
+const sheetNotePlacementSchema = z
+  .object({
+    id: z.string().min(1),
+    noteId: z.string().min(1),
+    x: finiteNumber,
+    y: finiteNumber,
+    rotation: finiteNumber,
+    style: noteStyleOverrideSchema.default({}),
+  })
+  .strict();
+
 const sheetSizeSchema = z
   .object({
     mode: z.enum(["auto", "fixed"]),
@@ -318,6 +396,7 @@ const sheetSchema = z
       })
       .strict(),
     instances: z.array(sheetInstanceSchema),
+    notePlacements: z.array(sheetNotePlacementSchema).default([]),
   })
   .strict();
 
@@ -370,6 +449,7 @@ export const projectSchema = z
     displayUnit: unitSchema,
     variables: z.array(variableSchema),
     pieces: z.array(pieceSchema),
+    notes: z.array(noteSchema).default([]),
     sheets: z.array(sheetSchema).min(1, "At least one sheet is required"),
     rolls: z.array(rollSchema),
     seams: z.array(seamSchema),
@@ -435,11 +515,22 @@ export function crossReferenceErrors(project: Project): string[] {
       }
     }
   }
+  const noteIds = new Set(project.notes.map((note) => note.id));
+  for (const id of uniqueCheck(project.notes, (note) => note.id)) {
+    errors.push(`notes: duplicate note id "${id}"`);
+  }
   for (const [sheetIndex, sheet] of project.sheets.entries()) {
     for (const [index, instance] of sheet.instances.entries()) {
       if (!pieceIds.has(instance.pieceId)) {
         errors.push(
           `sheets[${sheetIndex}].instances[${index}].pieceId: references missing piece "${instance.pieceId}"`,
+        );
+      }
+    }
+    for (const [index, placement] of sheet.notePlacements.entries()) {
+      if (!noteIds.has(placement.noteId)) {
+        errors.push(
+          `sheets[${sheetIndex}].notePlacements[${index}].noteId: references missing note "${placement.noteId}"`,
         );
       }
     }
@@ -632,6 +723,23 @@ export function createSheet(unit: Unit, index = 1, title?: string): SheetState {
     settings: defaultSheetSettings(unit),
     print: defaultPrintSettings(unit),
     instances: [],
+    notePlacements: [],
+  };
+}
+
+export function createNote(unit: Unit, title = "New list"): NoteDef {
+  return {
+    id: newId("note"),
+    title,
+    items: [{ id: newId("ni"), text: "", checked: false }],
+    style: {
+      listStyle: "bullets",
+      fontSize: Number(mmToUnitExpression(4, unit)),
+      width: Number(mmToUnitExpression(80, unit)),
+      lineHeight: 1.35,
+      color: "#222222",
+      showTitle: true,
+    },
   };
 }
 
@@ -644,6 +752,7 @@ export function createDefaultProject(unit: Unit = "cm"): Project {
     displayUnit: unit,
     variables: [],
     pieces: [createPiece(unit, "piece_1")],
+    notes: [],
     sheets: [createSheet(unit, 1, "Pattern sheet")],
     rolls: [createRoll(unit, 1)],
     seams: [],

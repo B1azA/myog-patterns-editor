@@ -1,5 +1,5 @@
-import { createPiece, createRoll, createSheet, newId } from "./schema";
-export { createPiece, createRoll, createSheet };
+import { createNote, createPiece, createRoll, createSheet, newId } from "./schema";
+export { createNote, createPiece, createRoll, createSheet };
 import { mmToUnitExpression } from "../units";
 import type {
   AnnotationDef,
@@ -8,6 +8,8 @@ import type {
   HoleDef,
   InternalSeamDef,
   InternalSeamNodeDef,
+  NoteDef,
+  NoteItemDef,
   NotchDef,
   OperationDef,
   OperationType,
@@ -16,6 +18,7 @@ import type {
   Project,
   RollPlacement,
   SeamCheck,
+  SheetNotePlacement,
   SheetState,
   Unit,
   VariableDef,
@@ -288,4 +291,42 @@ export function duplicateSheetDefinition(sheet: SheetState, project: Project): S
 
 export function createPlacement(pieceId: string, x: number, y: number): RollPlacement {
   return { id: newId("rp"), pieceId, x, y, rotation: 0, mirror: false };
+}
+
+
+export function createNoteItem(text = "", checked = false): NoteItemDef {
+  return { id: newId("ni"), text, checked };
+}
+
+export function uniqueNoteTitle(project: Project, base = "List"): string {
+  const used = new Set(project.notes.map((note) => note.title));
+  if (!used.has(base)) return base;
+  let index = 2;
+  while (used.has(`${base} ${index}`)) index += 1;
+  return `${base} ${index}`;
+}
+
+export function duplicateNoteDefinition(note: NoteDef, project: Project): NoteDef {
+  const copy = structuredClone(note);
+  copy.id = newId("note");
+  copy.title = `${note.title || "List"} copy`;
+  const used = new Set(project.notes.map((item) => item.title));
+  let suffix = 2;
+  while (used.has(copy.title)) {
+    copy.title = `${note.title || "List"} copy ${suffix}`;
+    suffix += 1;
+  }
+  copy.items = copy.items.map((item) => ({ ...item, id: newId("ni") }));
+  return copy;
+}
+
+export function deleteNoteFromProject(project: Project, noteId: string): void {
+  project.notes = project.notes.filter((note) => note.id !== noteId);
+  for (const sheet of project.sheets) {
+    sheet.notePlacements = sheet.notePlacements.filter((placement) => placement.noteId !== noteId);
+  }
+}
+
+export function createSheetNotePlacement(noteId: string, x: number, y: number): SheetNotePlacement {
+  return { id: newId("snote"), noteId, x, y, rotation: 0, style: {} };
 }
