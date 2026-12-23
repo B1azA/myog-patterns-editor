@@ -9,6 +9,7 @@
   import { addNumericSteppingListener } from "./lib/numericStepping";
   import { HINTS, hintScope } from "./lib/hints";
   import { UNIT_OPTIONS } from "./lib/units";
+  import { formatSchemaError } from "./lib/issues";
   import type { Unit } from "./lib/project/types";
 
   let fileInput: HTMLInputElement;
@@ -320,9 +321,18 @@
       </div>
       <div class="modal-body">
         <p class="mb">The file was not applied. Current work is unchanged.</p>
-        <div class="error-box mono">
+        <div class="error-box issue-list">
           {#each modal.errors as error, index (index)}
-            <div>{error}</div>
+            {@const issue = formatSchemaError(error)}
+            <div class="issue-item">
+              {#if issue.location}<div class="issue-location">{issue.location}</div>{/if}
+              <div class="issue-message">{issue.message}</div>
+              <div class="issue-hint">{issue.hint}</div>
+              <details class="issue-details">
+                <summary>Technical details</summary>
+                <div class="mono">{error}</div>
+              </details>
+            </div>
           {/each}
         </div>
       </div>

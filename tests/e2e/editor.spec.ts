@@ -375,7 +375,8 @@ test("piece canvas: grid, stable view, pan/zoom, fixed-size points, drag clamp, 
   await expect(page.locator(".svg-preview-layer svg")).toHaveCount(0);
   await expect(page.locator("svg.overlay .sketch line")).toHaveCount(3);
   await expect(connections.locator(".card")).toHaveCount(3);
-  await expect(page.locator(".error-box")).toContainText("Live preview paused");
+  await expect(page.locator(".error-box")).toContainText("This piece can’t be drawn yet");
+  await expect(page.locator(".error-box")).toContainText("Holes can only be added to a closed piece");
 });
 
 test("piece points: start/last/active colours, cursor icons, arrow keys and global variable error placement", async ({
@@ -1829,6 +1830,41 @@ test("piece point coordinates can reference other points and variables", async (
   await expect(page.locator(".error-box").first()).toContainText("must use .x or .y");
 });
 
+test("errors use friendly locations, hints, suggestions and Go to field actions", async ({ page }) => {
+  await openApp(page);
+  await buildRectanglePiece(page);
+  const leftPanel = page.locator("aside.panel").first();
+  await leftPanel.getByRole("button", { name: "+ Variable" }).click();
+  await leftPanel.locator('input[placeholder="name"]').fill("Width");
+  await leftPanel.locator('input[placeholder="expression"]').fill("2");
+  const points = section(page, "Points");
+  const xInputs = points.locator('input[aria-label="Point x expression"]');
+  await xInputs.nth(1).fill("Widht + 1");
+  await expect(pieceBadge(page)).toHaveText("invalid");
+  const errorBox = page.locator(".canvas-notices .error-box").first();
+  await expect(errorBox).toContainText("This piece can’t be drawn yet");
+  await expect(errorBox).toContainText("Point 2 · X coordinate");
+  await expect(errorBox).toContainText("There is no variable called “Widht”.");
+  await expect(errorBox).toContainText("Did you mean “Width”?");
+  await expect(errorBox.locator("details.issue-details")).toContainText("points[1].x");
+  await errorBox.locator("button.issue-go").click();
+  await expect(xInputs.nth(1)).toBeFocused();
+  await page.waitForTimeout(150);
+  await xInputs.nth(1).fill("Width + 1");
+  await expect(pieceBadge(page)).toHaveText("valid");
+  await expect(page.locator(".error-box")).toHaveCount(0);
+
+  // Circular reference explains the loop in plain language.
+  await xInputs.nth(0).fill("[2].x");
+  await xInputs.nth(1).fill("[1].x");
+  await expect(pieceBadge(page)).toHaveText("invalid");
+  const circularBox = page.locator(".canvas-notices .error-box").first();
+  await expect(circularBox).toContainText("depends on itself");
+  await expect(circularBox).toContainText("break the loop");
+  await expect(circularBox).toContainText("Point 1 · X coordinate");
+  await expect(circularBox.locator("details.issue-details")).toContainText("Circular point reference");
+});
+
 test("piece expressions support cross-piece point references and path lengths", async ({ page }) => {
   await page.goto("/?example=feature-playground", { waitUntil: "domcontentloaded" });
   await expect(page.locator(".overlay-screen")).toHaveCount(0, { timeout: 90_000 });
@@ -2498,7 +2534,7 @@ test("sheet: manual placement, overlap warning, rotation, exports and tiled prin
   const yInput = page.locator('input[id^="inst-y-"]');
   await xInput.fill("0");
   await yInput.fill("0");
-  await expect(page.locator(".warning-box")).toContainText("Bounding boxes overlap");
+  await expect(page.locator(".warning-box")).toContainText("These pieces overlap");
   await expect(page.locator(".error-box")).toHaveCount(0);
 
   // Typed coordinates and numeric rotation move the selected instance.
@@ -2829,7 +2865,7 @@ test("fabric rolls: auto layout with quantity, manual edits, warnings, errors an
   await secondCard.locator("button.piece-item").click();
   await secondCard.locator('input[type="number"]').nth(0).fill("0");
   await secondCard.locator('input[type="number"]').nth(1).fill("0");
-  await expect(page.locator(".warning-box")).toContainText("Bounding boxes overlap");
+  await expect(page.locator(".warning-box")).toContainText("These pieces overlap");
 
   // Export roll SVG.
   const [rollDownload] = await Promise.all([
@@ -2845,7 +2881,7 @@ test("fabric rolls: auto layout with quantity, manual edits, warnings, errors an
   await page.locator("#roll-width").fill("3");
   await expect(page.locator(".error-box")).toContainText(/does not fit in the fabric width|wider than the fabric/);
   await expect(page.locator(".svg-preview-layer svg")).toHaveCount(1);
-  await expect(page.locator(".stage-note")).toContainText("stale preview");
+  await expect(page.locator(".stage-note")).toContainText("Preview is out of date");
   await page.locator("#roll-width").fill("150");
   await expect(page.locator(".error-box")).toHaveCount(0);
   await expect(page.locator(".stage-note")).toHaveCount(0);

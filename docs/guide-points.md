@@ -52,8 +52,9 @@ drawn green, the last connection target amber and the active/selected point red.
   See [Piece editor](piece-editor.md#cross-piece-references-and-path-length).
 - If an expression is invalid or creates a circular reference, the piece
   becomes **invalid** in the inspector and the canvas shows a schematic of the
-  current points/connections instead of a stale preview. Error messages include
-  the field path (for example `points[2].x`).
+  current points/connections instead of a stale preview. Messages use friendly
+  names such as **Point 3 · X coordinate**, suggest fixes, and offer **Go to
+  field**; the raw technical path stays under **Technical details**.
 
 ## What you learned
 

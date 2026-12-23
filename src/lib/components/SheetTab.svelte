@@ -7,6 +7,13 @@
   import { buildScreenGrid, clampValue } from "../canvas/grid";
   import { buildRotationGhostShape } from "../canvas/shape";
   import { cleanNumber, formatArea, formatLength, formatPercent, roundClean, unitFactor } from "../units";
+  import {
+    formatIssue,
+    formatWarning,
+    revealIssueElement,
+    tokenizePath,
+    type FormattedIssue,
+  } from "../issues";
   import { SHEET_PRESETS, presetDimensions, sheetSizeLabel } from "../sheetSize";
   import type {
     EvalError,
@@ -177,6 +184,19 @@
     }
     return warnings;
   });
+  const sheetIssues = $derived<FormattedIssue[]>(
+    sheetErrors.map((item) => formatIssue(item, { project: app.project, sheet })),
+  );
+  const sheetWarnings = $derived<FormattedIssue[]>(
+    (evalData?.warnings ?? []).map((item) => formatWarning(item, { project: app.project, sheet })),
+  );
+  const overlapIssues = $derived<FormattedIssue[]>(
+    overlaps.map((item) => formatWarning(item, { project: app.project, sheet })),
+  );
+  const failureIssue = $derived<FormattedIssue | null>(
+    evalFailure ? formatWarning(evalFailure, { project: app.project, sheet }, "error") : null,
+  );
+
   const visibleSvg = $derived(evalData?.svg ?? lastValidSvg ?? null);
   const previewInfo = $derived(
     evalData?.svg
@@ -1349,6 +1369,67 @@
     scheduleNudgeCommit();
   }
 
+  function detailsSectionByTitle(title: string): HTMLElement | null {
+    const sections = Array.from(document.querySelectorAll<HTMLElement>("details.section"));
+    return (
+      sections.find((item) =>
+        (item.querySelector("summary")?.textContent ?? "").toLowerCase().includes(title.toLowerCase()),
+      ) ?? null
+    );
+  }
+
+  function focusSheetIssue(path: string): void {
+    let tokens = tokenizePath(path);
+    if (tokens[0] === "sheet") tokens = tokens.slice(1);
+    const head = typeof tokens[0] === "string" ? tokens[0] : "";
+    let target: HTMLElement | null = null;
+    if (head === "instances" && (typeof tokens[1] === "string" || typeof tokens[1] === "number")) {
+      const placement =
+        typeof tokens[1] === "number"
+          ? sheet.instances[tokens[1]]
+          : sheet.instances.find((item) => item.id === tokens[1]);
+      if (placement) {
+        app.selectInstance(placement.id);
+        target = document.getElementById(`instance-card-${placement.id}`);
+      }
+    } else if (
+      head === "notePlacements" &&
+      (typeof tokens[1] === "string" || typeof tokens[1] === "number")
+    ) {
+      const placement =
+        typeof tokens[1] === "number"
+          ? sheet.notePlacements[tokens[1]]
+          : sheet.notePlacements.find((item) => item.id === tokens[1]);
+      if (placement) {
+        app.selectNotePlacement(placement.id);
+        target = document.getElementById(`note-card-${placement.id}`);
+      }
+    } else if (head === "size") {
+      const field = typeof tokens[1] === "string" ? tokens[1] : "";
+      const ids: Record<string, string> = {
+        width: "#sheet-width",
+        height: "#sheet-height",
+        preset: "#sheet-preset",
+        orientation: "#sheet-orientation",
+        mode: "#sheet-size-mode",
+      };
+      target =
+        document.querySelector<HTMLElement>(ids[field] ?? "") ??
+        detailsSectionByTitle("Sheet size");
+    } else if (head === "print") {
+      target =
+        document.querySelector<HTMLElement>('select[aria-label="Print paper"], #sheet-print-paper') ??
+        detailsSectionByTitle("Print & tiled pages");
+    } else if (head === "settings") {
+      target = detailsSectionByTitle("Sheet appearance");
+    } else if (head === "title") {
+      target = document.querySelector<HTMLElement>("#sheet-title");
+    } else if (head === "notePlacements" || path.includes("notePlacements")) {
+      target = document.querySelector<HTMLElement>(".note-placement-card");
+    }
+    if (target) revealIssueElement(target);
+  }
+
   function handleWindowKeyDown(event: KeyboardEvent): void {
     if (event.defaultPrevented) return;
     if (hasOpenModal()) return;
@@ -1628,7 +1709,7 @@
       {#each instances as instance (instance.id)}
         {@const def = app.project.pieces.find((item) => item.id === instance.pieceId)}
         {@const placement = evalData?.placements.find((item) => item.instanceId === instance.id)}
-        <div class="card" class:selected={instance.id === app.ui.selectedInstanceId}>
+        <div id={`instance-card-${instance.id}`} class="card" class:selected={instance.id === app.ui.selectedInstanceId}>
           <div class="card-head">
             <button class="piece-item" style="padding:0; flex:1" onclick={() => app.selectInstance(instance.id)}>
               <span class="name">
@@ -1694,7 +1775,7 @@
         {#each notePlacements as placement (placement.id)}
           {@const noteDef = app.project.notes.find((item) => item.id === placement.noteId)}
           {@const effective = effectiveNoteStyle(placement)}
-          <div class="card note-placement-card" class:selected={placement.id === app.ui.selectedNotePlacementId}>
+          <div id={`note-card-${placement.id}`} class="card note-placement-card" class:selected={placement.id === app.ui.selectedNotePlacementId}>
             <div class="card-head">
               <button class="piece-item" style="padding:0; flex:1" onclick={() => app.selectNotePlacement(placement.id)}>
                 <span class="name">
@@ -1991,7 +2072,7 @@
             Add a piece instance from the left panel. Positions and rotation are stored in project units; you can type exact values or drag pieces here.
           </div>
         {:else if evalData.empty}
-          <div class="stage-empty">The sheet cannot be previewed until the errors in the right panel are fixed.</div>
+          <div class="stage-empty">This sheet can’t be previewed yet — see the errors in the right panel.</div>
         {/if}
         {#if evalData}
           <div class="stage-help">
@@ -1999,12 +2080,20 @@
           </div>
         {/if}
         {#if showStale}
-          <div class="stage-note" style="left:auto; right:10px; bottom:30px">stale preview — fix sheet errors</div>
+          <div class="stage-note" style="left:auto; right:10px; bottom:30px">Preview is out of date — fix the sheet errors below</div>
         {/if}
       </div>
     </div>
     {#if evalFailure}
-      <div class="error-box" style="margin-bottom:0">{evalFailure}</div>
+      {#if failureIssue}
+        <div class="error-box issue-list" style="margin-bottom:0">
+          <div class="issue-item">
+            <div class="issue-message">{failureIssue.message}</div>
+            <div class="issue-hint">{failureIssue.hint}</div>
+            <details class="issue-details"><summary>Technical details</summary><div class="mono">{failureIssue.rawMessage}</div></details>
+          </div>
+        </div>
+      {/if}
     {/if}
   </section>
 
@@ -2014,25 +2103,48 @@
       <h2>Sheet settings &amp; export</h2>
     </div>
     <div class="panel-scroll">
-      {#if sheetErrors.length > 0}
-        <div class="error-box">
-          {#each sheetErrors as item, index (index)}
-            <div class="mono">{item.path ? `${item.path}: ` : ""}{item.message}</div>
+      {#if sheetIssues.length > 0}
+        <div class="error-box issue-list">
+          <div class="issue-title">This sheet has problems</div>
+          {#each sheetIssues as issue, index (index)}
+            <div class="issue-item">
+              <div class="issue-head">
+                {#if issue.location}<span class="issue-location">{issue.location}</span>{/if}
+                {#if issue.rawPath}
+                  <button class="btn small issue-go" onclick={() => focusSheetIssue(issue.rawPath)}>Go to field</button>
+                {/if}
+              </div>
+              <div class="issue-message">{issue.message}</div>
+              {#if issue.hint}<div class="issue-hint">{issue.hint}</div>{/if}
+              <details class="issue-details">
+                <summary>Technical details</summary>
+                <div class="mono">{issue.rawPath ? `${issue.rawPath}: ` : ""}{issue.rawMessage}</div>
+              </details>
+            </div>
           {/each}
         </div>
       {/if}
-      {#if (evalData?.warnings.length ?? 0) > 0}
-        <div class="warning-box">
-          {#each evalData?.warnings ?? [] as warning, index (index)}
-            <div>{warning}</div>
+      {#if sheetWarnings.length > 0}
+        <div class="warning-box issue-list">
+          <div class="issue-title">Warnings — check these (not blocking)</div>
+          {#each sheetWarnings as issue, index (index)}
+            <div class="issue-item">
+              {#if issue.location}<div class="issue-location">{issue.location}</div>{/if}
+              <div class="issue-message">{issue.message}</div>
+              {#if issue.hint}<div class="issue-hint">{issue.hint}</div>{/if}
+              <details class="issue-details"><summary>Technical details</summary><div class="mono">{issue.rawMessage}</div></details>
+            </div>
           {/each}
         </div>
       {/if}
-      {#if overlaps.length > 0}
-        <div class="warning-box">
-          <strong>Envelope overlap warning (not blocking):</strong>
-          {#each overlaps as warning, index (index)}
-            <div>• {warning}</div>
+      {#if overlapIssues.length > 0}
+        <div class="warning-box issue-list">
+          <div class="issue-title">Warnings — check these (not blocking)</div>
+          {#each overlapIssues as issue, index (index)}
+            <div class="issue-item">
+              <div class="issue-message">{issue.message}</div>
+              {#if issue.hint}<div class="issue-hint">{issue.hint}</div>{/if}
+            </div>
           {/each}
         </div>
       {/if}
@@ -2249,7 +2361,7 @@
         <summary><span class="summary-title">Export</span></summary>
         <div class="section-body">
           {#if !canExport}
-            <div class="muted small mb">Fix sheet errors and add at least one piece before exporting.</div>
+            <div class="muted small mb">Fix sheet errors and add at least one piece or note before exporting.</div>
           {/if}
           <div class="grid2">
             <button class="btn" onclick={() => runExport("svg")} disabled={!canExport} data-hint={HINTS.exportSvg}>SVG sheet</button>

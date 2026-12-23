@@ -7,6 +7,13 @@
   import { buildScreenGrid, clampValue } from "../canvas/grid";
   import { buildRotationGhostShape } from "../canvas/shape";
   import { formatArea, formatLength, formatPercent, roundClean, unitFactor } from "../units";
+  import {
+    formatIssue,
+    formatWarning,
+    revealIssueElement,
+    tokenizePath,
+    type FormattedIssue,
+  } from "../issues";
   import type { RollEval, RollPlacement, RollPlacementEval, RollState } from "../project/types";
 
   const DEFAULT_ROLL_ZOOM = 1.4; // px per millimetre
@@ -106,6 +113,15 @@
   );
   const rollErrors = $derived(currentEval?.errors ?? []);
   const rollWarnings = $derived(currentEval?.warnings ?? []);
+  const rollIssues = $derived<FormattedIssue[]>(
+    rollErrors.map((item) => formatIssue(item, { project: app.project, sheet: null })),
+  );
+  const rollWarningIssues = $derived<FormattedIssue[]>(
+    rollWarnings.map((item) => formatWarning(item, { project: app.project, sheet: null })),
+  );
+  const rollFailureIssue = $derived<FormattedIssue | null>(
+    evalFailure ? formatWarning(evalFailure, { project: app.project, sheet: null }, "error") : null,
+  );
   const visibleSvg = $derived(roll ? (currentEval?.svg ?? lastValidSvg[roll.id] ?? null) : null);
   const previewSize = $derived.by(() => {
     if (!roll) return null;
@@ -281,6 +297,9 @@
     return warnings;
   });
 
+  const rollOverlapIssues = $derived<FormattedIssue[]>(
+    overlaps.map((item) => formatWarning(item, { project: app.project, sheet: null })),
+  );
   const totals = $derived.by(() => {
     let length = 0;
     let area = 0;
@@ -1057,6 +1076,23 @@
     scheduleNudgeCommit();
   }
 
+  function focusRollIssue(path: string): void {
+    if (!roll) return;
+    const tokens = tokenizePath(path);
+    if (tokens[0] === "placements") {
+      const placement =
+        typeof tokens[1] === "number"
+          ? roll.placements[tokens[1]]
+          : roll.placements.find((item) => item.id === tokens[1]);
+      if (placement) {
+        app.selectPlacement(placement.id);
+        revealIssueElement(document.getElementById(`roll-placement-${placement.id}`));
+        return;
+      }
+    }
+    revealIssueElement(document.querySelector<HTMLElement>('select[aria-label="Add piece to roll"]'));
+  }
+
   function handleWindowKeyDown(event: KeyboardEvent): void {
     if (event.defaultPrevented) return;
     if (hasOpenModal()) return;
@@ -1467,7 +1503,7 @@
             Use <em>Auto layout</em> in the left panel, or add a piece manually and drag it onto the roll.
           </div>
         {:else if roll && currentEval && currentEval.empty && rollErrors.length > 0}
-          <div class="stage-empty">The roll cannot be previewed until the errors in the right panel are fixed.</div>
+          <div class="stage-empty">This roll can’t be previewed yet — see the errors in the right panel.</div>
         {/if}
         {#if roll && currentEval}
           <div class="stage-help">
@@ -1475,12 +1511,18 @@
           </div>
         {/if}
         {#if stalePreview}
-          <div class="stage-note" style="left:auto; right:10px; bottom:30px">stale preview — fix roll errors</div>
+          <div class="stage-note" style="left:auto; right:10px; bottom:30px">Preview is out of date — fix the roll errors below</div>
         {/if}
       </div>
     </div>
-    {#if evalFailure}
-      <div class="error-box" style="margin-bottom:0">{evalFailure}</div>
+    {#if rollFailureIssue}
+      <div class="error-box issue-list" style="margin-bottom:0">
+        <div class="issue-item">
+          <div class="issue-message">{rollFailureIssue.message}</div>
+          <div class="issue-hint">{rollFailureIssue.hint}</div>
+          <details class="issue-details"><summary>Technical details</summary><div class="mono">{rollFailureIssue.rawMessage}</div></details>
+        </div>
+      </div>
     {/if}
   </section>
 
@@ -1493,25 +1535,48 @@
       {/if}
     </div>
     <div class="panel-scroll">
-      {#if rollErrors.length > 0}
-        <div class="error-box">
-          {#each rollErrors as item, index (index)}
-            <div class="mono">{item.path ? `${item.path}: ` : ""}{item.message}</div>
+      {#if rollIssues.length > 0}
+        <div class="error-box issue-list">
+          <div class="issue-title">This roll has problems</div>
+          {#each rollIssues as issue, index (index)}
+            <div class="issue-item">
+              <div class="issue-head">
+                {#if issue.location}<span class="issue-location">{issue.location}</span>{/if}
+                {#if issue.rawPath}
+                  <button class="btn small issue-go" onclick={() => focusRollIssue(issue.rawPath)}>Go to field</button>
+                {/if}
+              </div>
+              <div class="issue-message">{issue.message}</div>
+              {#if issue.hint}<div class="issue-hint">{issue.hint}</div>{/if}
+              <details class="issue-details">
+                <summary>Technical details</summary>
+                <div class="mono">{issue.rawPath ? `${issue.rawPath}: ` : ""}{issue.rawMessage}</div>
+              </details>
+            </div>
           {/each}
         </div>
       {/if}
-      {#if rollWarnings.length > 0}
-        <div class="warning-box">
-          {#each rollWarnings as warning, index (index)}
-            <div>• {warning}</div>
+      {#if rollWarningIssues.length > 0}
+        <div class="warning-box issue-list">
+          <div class="issue-title">Warnings — check these (not blocking)</div>
+          {#each rollWarningIssues as issue, index (index)}
+            <div class="issue-item">
+              {#if issue.location}<div class="issue-location">{issue.location}</div>{/if}
+              <div class="issue-message">{issue.message}</div>
+              {#if issue.hint}<div class="issue-hint">{issue.hint}</div>{/if}
+              <details class="issue-details"><summary>Technical details</summary><div class="mono">{issue.rawMessage}</div></details>
+            </div>
           {/each}
         </div>
       {/if}
-      {#if overlaps.length > 0}
-        <div class="warning-box">
-          <strong>Envelope overlap warning (not blocking):</strong>
-          {#each overlaps as warning, index (index)}
-            <div>• {warning}</div>
+      {#if rollOverlapIssues.length > 0}
+        <div class="warning-box issue-list">
+          <div class="issue-title">Warnings — check these (not blocking)</div>
+          {#each rollOverlapIssues as issue, index (index)}
+            <div class="issue-item">
+              <div class="issue-message">{issue.message}</div>
+              {#if issue.hint}<div class="issue-hint">{issue.hint}</div>{/if}
+            </div>
           {/each}
         </div>
       {/if}
@@ -1573,7 +1638,7 @@
             {@const selected = placement.id === app.ui.selectedPlacementId}
             {@const info = currentEval?.placements.find((item) => item.id === placement.id)}
             {@const piece = app.project.pieces.find((item) => item.id === placement.pieceId)}
-            <div class="card" class:selected={selected}>
+            <div id={`roll-placement-${placement.id}`} class="card" class:selected={selected}>
               <div class="card-head">
                 <button class="piece-item" style="padding:0; flex:1" onclick={() => app.selectPlacement(placement.id)}>
                   <span class="name">

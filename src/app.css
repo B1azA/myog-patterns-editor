@@ -913,8 +913,8 @@ label.check {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 45%;
-  overflow: hidden;
+  max-height: 55%;
+  overflow: auto;
   pointer-events: none;
 }
 
@@ -922,6 +922,7 @@ label.check {
 .canvas-notices .warning-box {
   margin-bottom: 0;
   box-shadow: var(--shadow);
+  pointer-events: auto;
 }
 
 .stage-note,
@@ -1916,4 +1917,86 @@ kbd {
 .note-preview-items li.check > span:last-child {
   text-decoration: line-through;
   opacity: 0.65;
+}
+
+
+.issue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.issue-title {
+  font-weight: 700;
+  margin-bottom: 1px;
+}
+
+.issue-item {
+  border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  padding-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.issue-item:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.issue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.issue-location {
+  font-weight: 700;
+  font-size: 11.5px;
+  letter-spacing: 0.01em;
+}
+
+.issue-message {
+  font-weight: 600;
+}
+
+.issue-hint {
+  opacity: 0.85;
+  font-size: 11.5px;
+}
+
+.issue-details {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.issue-details summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.issue-details .mono {
+  margin-top: 4px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  word-break: break-word;
+  user-select: text;
+}
+
+.issue-go {
+  flex: 0 0 auto;
+}
+
+@keyframes issue-flash-anim {
+  0% { box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.75); }
+  50% { box-shadow: 0 0 0 5px rgba(220, 38, 38, 0.25); }
+  100% { box-shadow: 0 0 0 2px rgba(220, 38, 38, 0); }
+}
+
+.issue-flash {
+  animation: issue-flash-anim 0.9s ease-out 2;
+  border-radius: 6px;
 }

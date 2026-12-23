@@ -137,14 +137,22 @@ preview for contrast.
 When evaluation fails:
 
 - the inspector badge shows **invalid**;
-- the error box lists messages with paths (for example a missing start point or
-  an invalid expression);
+- the canvas shows **“This piece can’t be drawn yet”** with a friendly list of
+  problems. Each problem names the object and field in plain language (for
+  example **Point 2 · X coordinate** or **Connection #1 · Allowance**), explains
+  what is wrong, and suggests how to fix it (including “Did you mean …?” for
+  misspelled variables and points);
+- **Go to field** scrolls to the affected control, expands its section, flashes
+  it and focuses the input;
+- the original technical path and message stay available under **Technical
+  details** for debugging and copying;
 - the canvas draws a live **schematic** from the current points and connections
   instead of a stale preview. Deleting geometry updates the schematic
   immediately.
 
-Soft issues, such as a self-intersecting cut line or dropped notches on an edge
-consumed by corner rounding, appear as warnings while the piece stays valid.
+Soft issues, such as a self-intersecting cut line, overlapping holes or dropped
+notches on an edge consumed by corner rounding, appear under **Warnings — check
+these (not blocking)** while the piece stays valid.
 
 ## Measuring distances
 

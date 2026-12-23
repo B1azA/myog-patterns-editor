@@ -38,6 +38,13 @@
     renameLocalVariableReferences,
   } from "../expressionRename";
   import { cleanNumber, formatLength, roundClean, unitFactor } from "../units";
+  import {
+    formatIssue,
+    formatWarning,
+    revealIssueElement,
+    tokenizePath,
+    type FormattedIssue,
+  } from "../issues";
   import type {
     ConnectionDef,
     ConnectionType,
@@ -520,6 +527,16 @@
   );
   const holeDialog = $derived.by(() =>
     piece && holeDialogId ? (piece.holes.find((item) => item.id === holeDialogId) ?? null) : null,
+  );
+
+  const globalIssue = $derived<FormattedIssue | null>(
+    app.globalError ? formatIssue(app.globalError, { project: app.project, piece }) : null,
+  );
+  const pieceIssues = $derived<FormattedIssue[]>(
+    (evaluation?.errors ?? []).map((item) => formatIssue(item, { project: app.project, piece })),
+  );
+  const pieceWarnings = $derived<FormattedIssue[]>(
+    (evaluation?.warnings ?? []).map((item) => formatWarning(item, { project: app.project, piece })),
   );
 
   const sketchViews = $derived.by(() =>
@@ -2272,6 +2289,157 @@
     apply(cleanNumber(roundClean(current + step, 6)));
   }
 
+  function detailsSectionByTitle(title: string): HTMLElement | null {
+    const sections = Array.from(document.querySelectorAll<HTMLElement>("details.section"));
+    return (
+      sections.find((item) =>
+        (item.querySelector("summary")?.textContent ?? "").toLowerCase().includes(title.toLowerCase()),
+      ) ?? null
+    );
+  }
+
+  function findFieldByLabel(container: HTMLElement | null, text: string): HTMLElement | null {
+    if (!container) return null;
+    const fields = Array.from(container.querySelectorAll<HTMLElement>(".field"));
+    const lowered = text.toLowerCase();
+    for (const field of fields) {
+      const label = field.querySelector("label, .field-label");
+      if ((label?.textContent ?? "").toLowerCase().includes(lowered)) {
+        return (
+          field.querySelector<HTMLElement>("input, select, textarea, button") ?? field
+        );
+      }
+    }
+    return null;
+  }
+
+  function focusPieceIssue(path: string): void {
+    if (!piece) return;
+    const tokens = tokenizePath(path);
+    const head = typeof tokens[0] === "string" ? tokens[0] : "";
+    let target: HTMLElement | null = null;
+    if (head === "points" && typeof tokens[1] === "number") {
+      const field = tokens[2];
+      const aria =
+        field === "x"
+          ? "Point x expression"
+          : field === "y"
+            ? "Point y expression"
+            : field === "name"
+              ? "Point name"
+              : null;
+      if (aria) {
+        target = document.querySelectorAll<HTMLInputElement>(`input[aria-label="${aria}"]`)[tokens[1]] ?? null;
+      }
+    } else if (head === "connections" && typeof tokens[1] === "number") {
+      const card =
+        detailsSectionByTitle("Connections")?.querySelectorAll<HTMLElement>(".connection-editor")[tokens[1]] ?? null;
+      const field = typeof tokens[2] === "string" ? tokens[2] : "";
+      const labels: Record<string, string> = {
+        type: "Type",
+        allowance: "Allowance",
+        sag: "Sag",
+        split: "Split",
+        bendRadius: "Bend radius",
+        tension: "Tension",
+        arcRadius: "Radius",
+        cornerRadius: "Corner radius",
+        cornerAllowance: "Corner allowance",
+        label: "Label",
+        toPointId: "Target point",
+      };
+      target = (labels[field] ? findFieldByLabel(card, labels[field]) : null) ?? card;
+    } else if (head === "internalSeams" && typeof tokens[1] === "number") {
+      const card =
+        detailsSectionByTitle("Internal seams")?.querySelectorAll<HTMLElement>(".internal-seam-card")[tokens[1]] ?? null;
+      if (card && tokens[2] === "nodes" && typeof tokens[3] === "number") {
+        const field = tokens[4] === "y" ? "y" : "x";
+        target =
+          card.querySelector<HTMLInputElement>(`input[aria-label="Seam node ${tokens[3] + 1} ${field}"]`) ?? card;
+      } else {
+        const labels: Record<string, string> = {
+          label: "Label",
+          kind: "Type",
+          bendRadius: "Bend radius",
+          tension: "Tension",
+          sag: "Sag",
+          arcRadius: "Radius",
+        };
+        const field = typeof tokens[2] === "string" ? tokens[2] : "";
+        target = (labels[field] ? findFieldByLabel(card, labels[field]) : null) ?? card;
+      }
+    } else if (head === "holes" && typeof tokens[1] === "number") {
+      const card = detailsSectionByTitle("Holes")?.querySelectorAll<HTMLElement>(".card")[tokens[1]] ?? null;
+      if (card && tokens[2] === "points" && typeof tokens[3] === "number") {
+        const field = tokens[4] === "y" ? "y" : "x";
+        const inputs = card.querySelectorAll<HTMLInputElement>(`input[aria-label="Hole point ${field}"]`);
+        target = inputs[tokens[3]] ?? card;
+      } else {
+        const labels: Record<string, string> = {
+          label: "Label",
+          allowance: "Allowance override",
+          kind: "Contour kind",
+          joinStyle: "Join style override",
+          miterLimit: "Miter limit override",
+        };
+        const field = typeof tokens[2] === "string" ? tokens[2] : "";
+        target = (labels[field] ? findFieldByLabel(card, labels[field]) : null) ?? card;
+      }
+    } else if (head === "annotations" && typeof tokens[1] === "number") {
+      const card =
+        detailsSectionByTitle("Free annotations")?.querySelectorAll<HTMLElement>(".card")[tokens[1]] ?? null;
+      if (card) {
+        const field = typeof tokens[2] === "string" ? tokens[2] : "";
+        if (field === "text") target = card.querySelector<HTMLElement>("input.grow");
+        else if (field === "size") target = card.querySelectorAll<HTMLElement>("input.mono")[2] ?? card;
+        else if (field === "rotation") target = card.querySelectorAll<HTMLElement>("input.mono")[3] ?? card;
+        else if (field === "x") target = card.querySelectorAll<HTMLElement>("input.mono")[0] ?? card;
+        else if (field === "y") target = card.querySelectorAll<HTMLElement>("input.mono")[1] ?? card;
+        else target = card;
+      }
+    } else if (head === "operations" && typeof tokens[1] === "number") {
+      target =
+        detailsSectionByTitle("Post-build operations")?.querySelectorAll<HTMLElement>(".card")[tokens[1]] ?? null;
+    } else if (head === "localVariables" && typeof tokens[1] === "number") {
+      const section = detailsSectionByTitle("Local variables");
+      const rows = section ? Array.from(section.querySelectorAll<HTMLElement>(".row")).filter((row) => row.querySelector('input[aria-label="Variable name"]')) : [];
+      target = rows[tokens[1]] ?? section;
+    } else if (head === "settings") {
+      const field = typeof tokens[1] === "string" ? tokens[1] : "";
+      const ids: Record<string, string> = {
+        miterLimit: "#piece-miter",
+        tolerance: "#piece-tolerance",
+        joinStyle: "#piece-join",
+        offsetSide: "#piece-offset",
+        miterUnequalAllowances: "#piece-miter-unequal",
+      };
+      target = document.querySelector<HTMLElement>(ids[field] ?? "");
+    } else if (head === "start") {
+      const field = typeof tokens[1] === "string" ? tokens[1] : "";
+      const ids: Record<string, string> = {
+        pointId: "#start-point",
+        cornerRadius: "#start-radius",
+        cornerAllowance: "#start-allowance",
+      };
+      target = document.querySelector<HTMLElement>(ids[field] ?? "");
+    } else if (head === "metadata") {
+      const field = typeof tokens[1] === "string" ? tokens[1] : "";
+      const ids: Record<string, string> = {
+        qty: "#piece-qty",
+        quantity: "#piece-quantity",
+        material: "#piece-material",
+        note: "#piece-note",
+        grainline: "#piece-grainline",
+      };
+      target = document.querySelector<HTMLElement>(ids[field] ?? "");
+    } else if (head === "name") {
+      target = document.querySelector<HTMLElement>("#piece-name");
+    } else if (head === "label") {
+      target = document.querySelector<HTMLElement>("#piece-label");
+    }
+    if (target) revealIssueElement(target);
+  }
+
   // ---------------------------------------------------------- connections --
 
   function patchConnection(id: string, patch: Partial<ConnectionDef>, key: string): void {
@@ -3137,25 +3305,55 @@
         {:else if !validPreview && evaluation.ok}
           <div class="stage-empty">The preview could not be rendered, but points remain editable.</div>
         {/if}
-        {#if app.globalError || (evaluation && (!evaluation.ok || evaluation.warnings.length > 0))}
+        {#if globalIssue || pieceIssues.length > 0 || pieceWarnings.length > 0}
           <div class="canvas-notices">
-            {#if app.globalError}
-              <div class="error-box">
-                <div class="mono">{app.globalError.path ? `${app.globalError.path}: ` : ""}{app.globalError.message}</div>
+            {#if globalIssue}
+              <div class="error-box issue-list">
+                <div class="issue-item">
+                  {#if globalIssue.location}<div class="issue-location">{globalIssue.location}</div>{/if}
+                  <div class="issue-message">{globalIssue.message}</div>
+                  <div class="issue-hint">{globalIssue.hint}</div>
+                  <details class="issue-details">
+                    <summary>Technical details</summary>
+                    <div class="mono">{globalIssue.rawPath ? `${globalIssue.rawPath}: ` : ""}{globalIssue.rawMessage}</div>
+                  </details>
+                </div>
               </div>
             {/if}
-            {#if evaluation && !evaluation.ok}
-              <div class="error-box">
-                <strong>Live preview paused.</strong> The canvas shows the current points and connections as a schematic. Fix the piece to render it again.
-                {#each evaluation.errors as item, index (index)}
-                  <div class="mono">{item.path ? `${item.path}: ` : ""}{item.message}</div>
+            {#if pieceIssues.length > 0}
+              <div class="error-box issue-list">
+                <div class="issue-title">This piece can’t be drawn yet</div>
+                {#each pieceIssues as issue, index (index)}
+                  <div class="issue-item">
+                    <div class="issue-head">
+                      {#if issue.location}<span class="issue-location">{issue.location}</span>{/if}
+                      {#if issue.rawPath}
+                        <button class="btn small issue-go" onclick={() => focusPieceIssue(issue.rawPath)}>Go to field</button>
+                      {/if}
+                    </div>
+                    <div class="issue-message">{issue.message}</div>
+                    {#if issue.hint}<div class="issue-hint">{issue.hint}</div>{/if}
+                    <details class="issue-details">
+                      <summary>Technical details</summary>
+                      <div class="mono">{issue.rawPath ? `${issue.rawPath}: ` : ""}{issue.rawMessage}</div>
+                    </details>
+                  </div>
                 {/each}
               </div>
             {/if}
-            {#if evaluation && evaluation.warnings.length > 0}
-              <div class="warning-box">
-                {#each evaluation.warnings as warning, index (index)}
-                  <div>{warning}</div>
+            {#if pieceWarnings.length > 0}
+              <div class="warning-box issue-list">
+                <div class="issue-title">Warnings — check these (not blocking)</div>
+                {#each pieceWarnings as issue, index (index)}
+                  <div class="issue-item">
+                    {#if issue.location}<div class="issue-location">{issue.location}</div>{/if}
+                    <div class="issue-message">{issue.message}</div>
+                    {#if issue.hint}<div class="issue-hint">{issue.hint}</div>{/if}
+                    <details class="issue-details">
+                      <summary>Technical details</summary>
+                      <div class="mono">{issue.rawMessage}</div>
+                    </details>
+                  </div>
                 {/each}
               </div>
             {/if}
