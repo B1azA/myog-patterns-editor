@@ -22,13 +22,14 @@ running in WebAssembly through Pyodide. There is no backend and no account.
 | **Piece editor** | Parametric points and expressions, global/local variables, start point, ten connection types, per-edge seam allowances, rounded corners, notches, cut-on-fold edges, folded hems with fold lines, holes, post-build operations, annotations, seam matching. |
 | **Sheet** | Manual or repeated placement of piece instances, exact X/Y/rotation/mirror fields, drag and rotate handles, snapping guides, overlap warnings, area statistics, tiled printing/PDF and SVG/DXF/CSV/JSON exports. Named notes and checklists can be placed on sheets with per-placement style overrides. |
 | **Fabric rolls** | Multiple rolls with width, spacing, 90° rotation and grainline lock, automatic shelf layout with quantities, manual placement edits, consumption and utilization stats, roll SVG export. |
-| **Project files** | `.myogproj` JSON files, validation with readable paths, browser autosave, undo/redo. |
+| **Notes & lists** | Named bullet lists and checklists with items, wrapping, font size, line height and colour; placed on sheets with per-sheet style overrides. |
+| **Project files** | `.myogproj` JSON files, validation with friendly messages, browser autosave, undo/redo. |
 
 ## Documentation map
 
 - **[Getting started](getting-started.md)** – open the editor, understand the layout, hints, units and project files.
 - **[Beginner guide](guide-overview.md)** – step-by-step tutorial that drafts a simple stuff sack and uses most of the editor along the way.
-- **Feature reference** – [Piece editor](piece-editor.md), [Connections](connections.md), [Settings & details](settings-and-details.md), [Sheet](sheet.md), [Notes & lists](notes.md), [Fabric rolls](fabric.md) and [Projects, shortcuts & hints](projects-and-shortcuts.md).
+- **Feature reference** – [Piece editor](piece-editor.md), [Connections](connections.md), [Settings & details](settings-and-details.md), [Sheet](sheet.md), [Notes & lists](notes.md), [Fabric rolls](fabric.md), [Errors, warnings & help](errors-and-help.md) and [Projects, shortcuts & hints](projects-and-shortcuts.md).
 - **[Live examples](live-examples.md)** – open ready-made projects directly in the editor and download them.
 
 !!! tip "Live examples"

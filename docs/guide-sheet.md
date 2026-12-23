@@ -28,15 +28,18 @@ renders.
 
 - Use **+ Sheet** in the left panel to create another sheet, **Duplicate** to
   copy the active one or **Remove** to delete it. Each sheet has its own title,
-  size, settings, print options and instances; switch sheets by clicking their
-  entry in the list.
+  size, settings, print options, piece instances and placed notes; switch
+  sheets by clicking their entry in the list.
 - In **Sheet size** choose **Fixed size** to lock the sheet to `A4`, `A0`,
   `Letter`, another paper preset or a custom width/height in the project base
   unit. Presets support portrait and landscape orientation.
 - On a fixed sheet, coordinates are measured from the top-left corner of the
-  paper. If a piece does not fit, the part outside the sheet is clipped in the
-  preview and exports, and the right panel shows a non-blocking overflow
+  paper. If a piece or note does not fit, the part outside the sheet is clipped
+  in the preview and exports, and the right panel shows a non-blocking overflow
   warning.
+
+![Multiple sheets and a fixed landscape format](assets/sheet-multiple.jpg){ .doc-shot }
+<p class="doc-caption">The left panel lists all sheets; Sheet size lets you switch between automatic growth and fixed paper formats such as A4 landscape.</p>
 
 ### Notes and checklists on the sheet
 
@@ -45,6 +48,9 @@ Use **Add note…** in the left panel to place a named list or checklist from th
 numerically, or double-click it for its quick editor. The list style, font
 size, width, line height, colour and title visibility can be changed directly
 for that sheet placement; **Reset to note style** clears those overrides.
+
+![A checklist placed on a sheet](assets/sheet-notes.jpg){ .doc-shot }
+<p class="doc-caption">A placed note or checklist sits directly on the sheet and can be dragged, rotated and restyled for that sheet.</p>
 
 ## Appearance and statistics
 

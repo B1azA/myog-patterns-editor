@@ -152,7 +152,8 @@ When evaluation fails:
 
 Soft issues, such as a self-intersecting cut line, overlapping holes or dropped
 notches on an edge consumed by corner rounding, appear under **Warnings — check
-these (not blocking)** while the piece stays valid.
+these (not blocking)** while the piece stays valid. See
+[Errors, warnings & help](errors-and-help.md) for the full guide.
 
 ## Measuring distances
 

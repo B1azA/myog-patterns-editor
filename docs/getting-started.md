@@ -16,16 +16,20 @@ progress.
 1. **Project bar** – project name, fixed project base unit, display/export unit,
    New/Open/Save, Undo/Redo, Shortcuts, the small **Wiki ↗** link to this
    documentation, light/dark theme switch, engine version and autosave status.
-2. **Tabs** – switch between **Piece editor**, **Sheet** and **Fabric rolls**
-   (`Ctrl/Cmd+Shift+1`, `2`, `3`).
+2. **Tabs** – switch between **Piece editor**, **Sheets**, **Fabric rolls** and
+   **Notes** (`Ctrl/Cmd+Shift+1`, `2`, `3`, `4`). Notes holds named bullet lists
+   and checklists that can also be placed on sheets.
 3. **Left panel** – context actions and lists: pieces and global variables in
-   the Piece editor, sheet instances in Sheet, rolls in Fabric.
+   the Piece editor, sheets and placed items in Sheets, rolls in Fabric rolls,
+   note lists in Notes.
 4. **Canvas** – grid, preview and interactive handles; the toolbar above it
    holds add-point/add-connection toggles, connection type, zoom/Fit, grid and
-   snap controls.
+   snap controls. On the Sheet, Fabric and Piece canvases, pan with **Ctrl/Cmd +
+   left-drag** (or middle mouse drag); double-click points, connections, text,
+   seams, holes, pieces, notes and placements to open their editors.
 5. **Inspector / right panel** – the selected item's settings: piece metadata,
    points, connections, holes, operations and annotations; sheet settings and
-   exports; roll statistics and placements.
+   exports; roll statistics and placements; note list items and styles.
 
 ## Units
 
@@ -35,6 +39,13 @@ progress.
 - **Display / export** can be switched freely in the top bar. It only changes
   how final values, labels and exports are formatted; physical scale stays 1:1.
 - Tips in the UI show the active unit, e.g. `Allowance (cm)`.
+
+## Friendly errors and help
+
+If a value or formula is wrong, the editor names the object and field in plain
+language, explains the problem, suggests a fix (including “Did you mean …?” for
+typos), and offers **Go to field**. See
+[Errors, warnings & help](errors-and-help.md) for details.
 
 ## Hints everywhere
 

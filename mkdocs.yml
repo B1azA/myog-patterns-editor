@@ -78,5 +78,6 @@ nav:
       - Sheet: sheet.md
       - Notes & lists: notes.md
       - Fabric rolls: fabric.md
+      - Errors, warnings & help: errors-and-help.md
       - Projects, shortcuts & hints: projects-and-shortcuts.md
   - Live examples: live-examples.md

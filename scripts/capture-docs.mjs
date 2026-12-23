@@ -143,6 +143,46 @@ try {
   await page.waitForTimeout(700);
   await shot("guide-sheet.jpg");
 
+  // Tiled print preview with trim guides and scissors.
+  const printSection = section("Print & tiled pages");
+  await printSection.locator("summary").click();
+  await printSection.locator("select").first().selectOption("A6");
+  await printSection.getByRole("button", { name: /Print tiled pages/ }).click();
+  await page.locator(".print-page").first().waitFor({ state: "visible", timeout: 60000 });
+  await page.waitForTimeout(350);
+  await shot("tiled-trim-guides.jpg");
+  await page.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
+
+  // Notes tab: create a named checklist and place it on the sheet.
+  await page.getByRole("button", { name: /^Notes/ }).click();
+  await page.getByRole("button", { name: "+ New", exact: true }).click();
+  await page.locator("#note-title").fill("Packing list");
+  const noteItems = page.locator('input[aria-label="Note item text"]');
+  await noteItems.first().fill("Tent body");
+  for (const [index, text] of ["Stakes", "Stove", "Repair tape"].entries()) {
+    await page.getByRole("button", { name: "+ Item", exact: true }).click();
+    await noteItems.nth(index + 1).fill(text);
+  }
+  await page.locator("#note-list-style").selectOption("checklist");
+  await page.locator('input[aria-label="Check item"]').nth(2).check();
+  await page.waitForTimeout(300);
+  await shot("notes-tab.jpg");
+
+  await page.getByRole("button", { name: /^Sheets/ }).click();
+  await page.waitForTimeout(500);
+  await page.locator('select[aria-label="Add note to sheet"]').selectOption({ label: "Packing list" });
+  await page.waitForTimeout(5000);
+  await shot("sheet-notes.jpg");
+
+  // Multiple sheets with a fixed landscape paper format.
+  await page.locator("aside.panel").first().locator(".panel-scroll").getByRole("button", { name: "+ Sheet", exact: true }).click();
+  await page.waitForTimeout(300);
+  await page.locator("#sheet-size-mode").selectOption("fixed");
+  await page.locator("#sheet-orientation").selectOption("landscape");
+  await page.getByRole("button", { name: "+ First piece" }).click();
+  await page.waitForTimeout(5000);
+  await shot("sheet-multiple.jpg");
+
   // Fabric tab with auto layout.
   await page.getByRole("button", { name: /^Fabric rolls/ }).click();
   await page.waitForTimeout(500);
@@ -167,6 +207,18 @@ try {
   await section("Holes").scrollIntoViewIfNeeded();
   await page.waitForTimeout(250);
   await shot("feature-pocket.jpg");
+
+  // Friendly error with location, suggestion and Go to field.
+  await page.locator("aside.panel").first().locator(".piece-item").filter({ hasText: "Curved tarp panel" }).click();
+  await page.waitForTimeout(700);
+  const errorPanel = page.locator("aside.panel").first();
+  await errorPanel.getByRole("button", { name: "+ Variable", exact: true }).click();
+  await errorPanel.locator('input[placeholder="name"]').fill("Width");
+  await errorPanel.locator('input[placeholder="expression"]').fill("10");
+  await section("Points").locator('input[aria-label="Point x expression"]').nth(1).fill("Widht + 1");
+  await page.locator(".canvas-notices .error-box").first().waitFor({ state: "visible", timeout: 60000 });
+  await page.waitForTimeout(500);
+  await shot("errors-friendly.jpg");
 } finally {
   await browser.close();
   if (server) server.kill("SIGTERM");

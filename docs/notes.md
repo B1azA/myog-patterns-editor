@@ -4,7 +4,7 @@ The **Notes** tab manages named bullet lists and checklists such as packing
 lists, material lists or to-do lists. Notes are independent of pattern pieces:
 they do not affect material calculations, fabric rolls or seam matching.
 
-![Notes tab](assets/guide-sheet.jpg){ .doc-shot }
+![Notes tab](assets/notes-tab.jpg){ .doc-shot }
 <p class="doc-caption">Notes tab: named lists on the left, physical-size preview in the middle, list items and styles on the right.</p>
 
 ## Creating lists

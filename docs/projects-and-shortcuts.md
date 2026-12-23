@@ -26,6 +26,10 @@ edit. Reloading restores it; autosave is local to the browser and site address.
 Use **Undo/Redo** (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y`) to step
 through edits.
 
+Validation errors from the editor and from opening files are written in plain
+language with hints, typo suggestions, **Go to field** actions and collapsible
+technical details. See [Errors, warnings & help](errors-and-help.md).
+
 ### Live examples in the editor
 
 The bundled examples can be opened with the `?example=<slug>` query parameter:

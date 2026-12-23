@@ -110,14 +110,21 @@ connecting the registration crosses with a small scissors symbol; cut along
 that guide on one page and align the next page's crosses to the cut edge. The
 browser print dialog produces the PDF; no server is involved.
 
+![Tiled print preview with trim guides and scissors](assets/tiled-trim-guides.jpg){ .doc-shot }
+<p class="doc-caption">Tiled print preview: pages with a neighbour on the right or bottom show dashed trim guides with a scissors symbol.</p>
+
 ## Export
 
 | Button | Output |
 | --- | --- |
-| **SVG sheet** | Complete sheet at 1:1 physical scale. |
-| **DXF** | ASCII DXF R12 with layers `CUT`, `STITCH`, `NOTCH`, `FOLD`, `FOLD_LINE`, `DART`, `LABEL` in the display/export unit. |
+| **SVG sheet** | Complete sheet at 1:1 physical scale, including placed notes and checklists. |
+| **DXF** | ASCII DXF R12 with layers `CUT`, `STITCH`, `NOTCH`, `FOLD`, `FOLD_LINE`, `DART`, `LABEL` in the display/export unit. Notes are not included in DXF. |
 | **Overview CSV** | Table of placed pieces, quantities, dimensions, areas and edge lengths. |
 | **Overview JSON** | Structured overview of placements, measurements and totals. |
+
+Placed notes and checklists are exported in **SVG** and **Print tiled pages /
+PDF**, clipped to fixed sheets like pattern pieces. They are excluded from DXF
+and from material/overview calculations.
 
 The current **Display / export** unit is noted below the buttons. Switching it
 only converts final values/labels; physical scale stays 1:1.
